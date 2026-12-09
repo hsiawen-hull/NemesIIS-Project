@@ -120,3 +120,15 @@ DeviceFileEvents
 | extend Followed = isnotnull(ShellTime) and ShellTime between (Timestamp .. Timestamp + 30s)
 | summarize ShellAfter=countif(Followed), Shells=make_set_if(ShellCmd, Followed, 5) by Timestamp, DeviceName, FolderPath, SHA256
 | order by Timestamp asc
+
+// ---- 12. Your own payload DLL hashes / names: where else, and were they cleaned up? ----
+// Fill in the SHA-256s of the App_Web_default.aspx.*.dll files your compile hunts found. They are built per request, so expect hits
+// only on the host that compiled them; a hit anywhere else means the same payload was replayed there. FileDeleted rows prove cleanup.
+let payload_hashes = dynamic(["<sha256-1>", "<sha256-2>"]);
+let payload_names  = dynamic(["App_Web_default.aspx.<hash>.<rand>"]);   // file name without .dll, from the compile hunts
+union DeviceFileEvents, DeviceImageLoadEvents, DeviceProcessEvents
+| where Timestamp >= datetime(2026-12-08T00:00:00Z)
+| where SHA256 in (payload_hashes) or InitiatingProcessSHA256 in (payload_hashes)
+     or (FolderPath has @"\Temporary ASP.NET Files\" and FileName has_any (payload_names))
+| project Timestamp, DeviceName, ActionType, FolderPath, FileName, SHA256, InitiatingProcessFileName
+| order by Timestamp asc

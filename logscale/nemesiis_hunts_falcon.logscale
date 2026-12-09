@@ -62,3 +62,9 @@ DetectName=/IISLaunchCmd|Webshell|Script Written Under IIS Tree/i
 #event_simpleName=ProcessRollup2 event_platform=Win
 | CommandLine=/machineKey|AutoGenKeys|validationKey|decryptionKey/i
 | table([@timestamp, ComputerName, UserName, FileName, CommandLine, ParentBaseFileName], limit=1000)
+
+// ---- 9. Your own payload DLL hashes: where else, and were they cleaned up? ----
+// Fill in the SHA-256s of the compiled App_Web_default.aspx.*.dll files from hunt 3 (per-request builds: expect only the source host).
+#event_simpleName=/^(NewExecutableWritten|PeFileWritten|ClassifiedModuleLoad|ImageHash)$/
+| SHA256HashData=/^(<sha256-1>|<sha256-2>)$/i
+| table([@timestamp, ComputerName, #event_simpleName, TargetFileName, ImageFileName, SHA256HashData], limit=1000)
