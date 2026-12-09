@@ -89,6 +89,16 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
   prevention policy that stops `w3wp.exe` from starting shells.
 - **Rule out your own tools.** Antivirus scanning (for example Defender opening web-root files), IT-automation scripts and
   inventory agents produced most of the "suspicious" telemetry around the exploit time.
+- **A 404 doesn't mean safe.** On one host every exploit probe was logged as HTTP 404, yet IIS compiled the attacker's page a
+  second later: the server was vulnerable and only the payload failed. After the fix the same probes got HTTP 400. Correlate
+  exploit requests with page compiles (Sentinel hunt 13, Defender hunt 11) instead of trusting the status code.
+- **"No shell" doesn't mean "not hit".** Header-only payloads compile but start no process, so compile-then-shell hunts come back
+  empty. Compiler processes (vbc/csc) are excluded from hunt 8 now; a real run returned nothing but compiler rows before that.
+- **Rotate machine keys if the attacker went looking.** One follow-up stage searched config files for `machineKey` and read the
+  ASP.NET `AutoGenKeys` registry key. A stolen key keeps working after the patch (forged ViewState), so patching is not enough
+  there (Sentinel hunt 11, Defender hunt 10, Falcon hunt 8).
+- **Check the time zone of portal exports.** Query results exported from the Defender/Sentinel portal use the portal's display
+  time zone, not UTC. Confirm it before lining them up with IIS logs, which are always UTC.
 - **Clean up after patching.** Delete the compiled exploit pages in `Temporary ASP.NET Files` and recycle the application pool.
   While you're in the web roots, remove stray `.bak` copies of scripts.
 

@@ -24,7 +24,7 @@
 
 // ---- 2. Scanner proof-of-execution and post-exploitation command lines ----
 #event_simpleName=ProcessRollup2 event_platform=Win
-| CommandLine=/whoami\s*&\s*echo\s+\S*:?\s*&\s*set\s+\/a|__NEMESIIS_DONE__|\\temp\\nmx_[0-9a-f]{8}\.txt|Invoke-ConPtyShell|ConPtyShell|tohelp\.aspx/i
+| CommandLine=/whoami\s*&\s*echo\s+\S*:?\s*&\s*set\s+\/a|echo\s+NEMESIIS[0-9a-z]{3,}|__NEMESIIS_DONE__|\\temp\\nmx_[0-9a-f]{8}\.txt|Invoke-ConPtyShell|ConPtyShell|tohelp\.aspx/i
 | table([@timestamp, ComputerName, UserName, FileName, CommandLine, ParentBaseFileName], limit=1000)
 
 // ---- 3. Pages compiled under Temporary ASP.NET Files (every exploit request compiles one) ----
@@ -55,3 +55,10 @@ DetectName=/IISLaunchCmd|Webshell|Script Written Under IIS Tree|On-Sensor Multi-
 DetectName=/IISLaunchCmd|Webshell|Script Written Under IIS Tree/i
 | PatternDisposition=0
 | groupBy([ComputerName, DetectName], function=[count(as=hits), min(@timestamp, as=first), max(@timestamp, as=last)])
+
+// ---- 8. machineKey theft after exploitation (survives patching) ----
+// Seen on a real host: findstr /s /i machineKey over config folders and reg query ...\ASP.NET\4.0.30319.0\AutoGenKeys, run by a
+// shell under w3wp. A stolen key allows forged-ViewState code execution after patching: rotate the machine keys on any hit.
+#event_simpleName=ProcessRollup2 event_platform=Win
+| CommandLine=/machineKey|AutoGenKeys|validationKey|decryptionKey/i
+| table([@timestamp, ComputerName, UserName, FileName, CommandLine, ParentBaseFileName], limit=1000)

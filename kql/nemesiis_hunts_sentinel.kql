@@ -20,7 +20,8 @@ W3CIISLog
 | where DirectiveClose or WinSxS or (DotSegment and VbMarkers)
 | extend Score = toint(DirectiveClose) * 3 + toint(WinSxS) * 2 + toint(DotSegment) + toint(VbMarkers) * 2
 | extend RanCode = scStatus == 200 and (DirectiveClose or VbMarkers)     // 200 on the exploit shape = the payload compiled and ran
-| project TimeGenerated, Computer, sSiteName, sIP, cIP, csMethod, csUriStem, csUriQuery, scStatus, csUserAgent, Score, RanCode,
+| extend Rejected = scStatus == 400   // seen after the fix on a real host; 404 is NOT proof of safety (hunt 13: 404s that still compiled)
+| project TimeGenerated, Computer, sSiteName, sIP, cIP, csMethod, csUriStem, csUriQuery, scStatus, csUserAgent, Score, RanCode, Rejected,
           DirectiveClose, WinSxS, DotSegment, VbMarkers
 | order by Score desc, TimeGenerated asc
 
@@ -90,6 +91,8 @@ DeviceFileEvents
 
 // ---- 8. Compile-then-shell: a page compiled in Temporary ASP.NET Files, then w3wp starts a process within 30 s ----
 // This is the exploitation sequence seen on a real host (2026-12-09): vbc.exe wrote App_Web_*.dll, then w3wp -> cmd.exe 2 s later.
+// Compiler processes are excluded: without that, a real run returned nothing but vbc/csc rows. No row here does NOT mean
+// the host was not hit: header-only payloads compile but start no process (see the compile-without-shell hunt).
 let compiles = DeviceFileEvents
 | where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
 | where FolderPath has @"\Temporary ASP.NET Files\" and FileName startswith "App_Web_" and FileName endswith ".dll"
@@ -97,6 +100,8 @@ let compiles = DeviceFileEvents
 DeviceProcessEvents
 | where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
 | where InitiatingProcessFileName =~ "w3wp.exe"
+| where FileName !in~ ("vbc.exe","csc.exe","conhost.exe","cvtres.exe","VBCSCompiler.exe")   // the compile itself is not the signal
+| where not(FileName =~ "where.exe" and ProcessCommandLine has "dotnet")                     // ASP.NET Core Module looking for dotnet.exe
 | join kind=inner compiles on DeviceId
 | where TimeGenerated between (CompileTime .. CompileTime + 30s)
 | project TimeGenerated, DeviceName, CompileTime, CompiledFile, FileName, ProcessCommandLine, AccountName
@@ -105,6 +110,7 @@ DeviceProcessEvents
 DeviceProcessEvents
 | where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
 | where ProcessCommandLine matches regex @"(?i)whoami\s*&\s*echo\s+\S*:?\s*&\s*set\s+/a"
+     or ProcessCommandLine matches regex @"(?i)echo\s+NEMESIIS[0-9a-z]{3,}"     // section markers in a scripted recon stage
      or ProcessCommandLine has_any ("__NEMESIIS_DONE__", "Invoke-ConPtyShell", "ConPtyShell")
 | project TimeGenerated, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName
 
@@ -117,3 +123,58 @@ Syslog
 | extend SrcIP = extract(@"\[([0-9a-fA-F:.]+?):\d+->", 1, SyslogMessage)
 | summarize First=min(TimeGenerated), Last=max(TimeGenerated), Hits=count(), Hosts=make_set(HostName, 5) by SrcIP
 | order by Hits desc
+
+// ---- 11. machineKey theft after exploitation (survives patching) ----
+// Seen on a real host (2026-12-09): after the proof command, a scripted stage ran recon (whoami, hostname, ipconfig, systeminfo)
+// and then "findstr /s /i machineKey" over config folders plus "reg query HKLM\SOFTWARE\Microsoft\ASP.NET\4.0.30319.0\AutoGenKeys",
+// redirecting the output to a file it could fetch. A stolen machine key lets the attacker forge ViewState and run code again
+// AFTER the .NET patch. Any hit here: rotate the machine keys (validation + decryption) on that server and on any server sharing them.
+DeviceProcessEvents
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| where InitiatingProcessFileName =~ "w3wp.exe" or InitiatingProcessParentFileName =~ "w3wp.exe"
+| where ProcessCommandLine has_any ("machineKey", "AutoGenKeys", "validationKey", "decryptionKey")
+     or ProcessCommandLine matches regex @"(?i)echo\s+NEMESIIS[0-9a-z]{3,}"
+     or (InitiatingProcessParentFileName =~ "w3wp.exe" and FileName in~ ("findstr.exe","reg.exe","hostname.exe","ipconfig.exe","systeminfo.exe","quser.exe","net.exe","net1.exe","nltest.exe"))
+| project TimeGenerated, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+| order by TimeGenerated asc
+
+// ---- 12. Compile without a shell: the exploit reached the vulnerable code but no process followed ----
+// Seen on a real host (2026-12-09): X-Marker probes made IIS compile the attacker's VB page (App_Web_default.aspx.*.dll written by
+// vbc.exe) while the request itself got HTTP 404 and no process started. That host was vulnerable even though the "w3wp started a
+// shell" hunts were empty. ShellAfter = 0 means: vulnerable and probed, execution not shown. Sites that are really written in VB
+// compile default.aspx legitimately after a deploy or app-pool start; look for compiles at odd hours or matching exploit requests.
+let shells = DeviceProcessEvents
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| where InitiatingProcessFileName =~ "w3wp.exe"
+| where FileName !in~ ("vbc.exe","csc.exe","conhost.exe","cvtres.exe","VBCSCompiler.exe")
+| where not(FileName =~ "where.exe" and ProcessCommandLine has "dotnet")
+| project ShellTime=TimeGenerated, DeviceId, ShellCmd=ProcessCommandLine;
+DeviceFileEvents
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| where FolderPath has @"\Temporary ASP.NET Files\" and FileName matches regex @"(?i)^App_Web_default\.aspx\.[0-9a-f]+\.[a-z0-9]+\.dll$"
+| where InitiatingProcessFileName =~ "vbc.exe"
+| join kind=leftouter shells on DeviceId
+| extend Followed = isnotnull(ShellTime) and ShellTime between (TimeGenerated .. TimeGenerated + 30s)
+| summarize ShellAfter=countif(Followed), Shells=make_set_if(ShellCmd, Followed, 5) by TimeGenerated, DeviceName, FolderPath, SHA256
+| order by TimeGenerated asc
+
+// ---- 13. IIS exploit request followed by a page compile on the same server (vulnerable, whatever the status code) ----
+// Seen on a real host (2026-12-09): every probe was logged as HTTP 404, yet IIS compiled the attacker's page 1-2 s later. So a 404
+// on the exploit shape does not prove the host is safe; a compile right after it proves it was vulnerable. After the fix the same
+// probes got HTTP 400. Needs W3CIISLog and the Defender XDR connector; host names are matched on the short name.
+let exploit = W3CIISLog
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| extend row = tostring(pack_all())
+| where row has_any ("Shared+Sub", "Shared Sub", "#If+P", "#Const+P", "X-Marker", "WScript.Shell", "WinSxS", "aspnet_webadmin")
+     or csUriStem matches regex @'["\x{201C}\x{201D}\x{FF02}]\s*,\s*(\d+|&[HhOo][0-9A-Fa-f]+)\s*\)'
+| extend Host = tolower(tostring(split(Computer, ".")[0]))
+| project ReqTime=TimeGenerated, Host, cIP, csUriStem, scStatus;
+DeviceFileEvents
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| where FolderPath has @"\Temporary ASP.NET Files\" and FileName matches regex @"(?i)^App_Web_default\.aspx\.[0-9a-f]+\.[a-z0-9]+\.dll$"
+| extend Host = tolower(tostring(split(DeviceName, ".")[0]))
+| project CompileTime=TimeGenerated, Host, DeviceName, FolderPath, SHA256
+| join kind=inner exploit on Host
+| where CompileTime between ((ReqTime - 2s) .. (ReqTime + 10s))
+| summarize Requests=count(), Statuses=make_set(scStatus), Clients=make_set(cIP, 10) by DeviceName, CompileTime, FolderPath, SHA256
+| order by CompileTime asc
