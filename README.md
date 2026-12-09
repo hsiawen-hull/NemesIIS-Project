@@ -18,44 +18,13 @@ clusters** for this activity, so these hunts look at request and host behaviour,
 
 ## About the vulnerability
 
-| | |
-|---|---|
-| CVE | CVE-2026-142748, "NemesIIS": .NET Framework remote code execution |
-| Severity | Critical, CVSS 9.8 (network, no authentication, no user interaction) |
-| Found by | Adam Kues (Searchlight Cyber / Assetnote); reported to Microsoft jointly with OpenAI on 2026-12-02 |
-| Fixed | December 8, 2026 .NET Framework security updates (Patch Tuesday); a restart is needed |
-| Affected | Classic ASP.NET on .NET Framework 3.5 and 4.6.2–4.8.1 under IIS, Windows Server 2012 through 2025. ASP.NET Core and .NET 5+ are not affected |
-| No fix | Windows Server 2012, 2012 R2 and 2008 R2 are out of support and get no update |
-
-**How it works.** ASP.NET compiles pages on the fly. When it does, it writes the page's file path into the generated source code
-as a line directive, and it does not escape that path.
-- **The injection.** Windows file names can't contain an ordinary double quote or a line break. They can contain Unicode
-  "curly" quotes and the Unicode line separator. The Visual Basic compiler treats both as a real quote and a real line end.
-- **The result.** A request path containing those characters closes the directive early, and the rest of the path is compiled
-  and run as code inside the IIS worker process.
-- **Reaching the compiler.** Two older path-handling quirks let the path get that far: the "legacy" path normalisation, and the
-  cookieless-session URL rewriting. A stock page that ships with .NET Framework gives the attacker a target, so a default IIS
-  install with ASP.NET enabled is exploitable even with no custom site.
-
-**Impact.**
-- **Privileges:** code runs with the web application's permissions, usually the IIS application pool identity. Researchers reported
-  SYSTEM on Exchange Server and Network Service on WSUS.
-- **Products built on ASP.NET:** these inherit the flaw, including Exchange, SharePoint (needs an account with edit rights), WSUS,
-  Remote Desktop Web Access and Citrix StoreFront.
-
-**Exploitation status (2026-12-09).**
-- **Seen in the wild:** exploitation was reported within hours of disclosure. Huntress has seen 400+ servers hit across about 200
-  organisations, with post-exploitation so far mostly recon commands. watchTowr, Field Effect and Blackpoint report it too.
-- **Public code:** a public proof of concept exists, plus many copies on GitHub. Some fake "PoC" repositories are reported to carry
-  malware. Don't run them.
-- **Official status:** not yet in CISA KEV, and Microsoft's advisory still says "Exploited: No".
-
-**What to do.**
-- **Patch:** install the December .NET Framework update, then restart. A patched server stays exploitable until IIS or the
-  application pool restarts.
-- **Old servers with no fix (2012, 2012 R2, 2008 R2):** take them off the internet and migrate them.
-- **If you can't patch yet:** put a blocking WAF/IPS rule in front, or limit access to internal/VPN.
-- **After patching:** hunt for compromise from 2026-12-08 with these queries.
+CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw in classic ASP.NET on .NET Framework under IIS.
+- **The attack:** a single crafted web request, with no login, makes ASP.NET compile and run attacker code on the server. It works
+  through Unicode quote and line-separator characters in the URL path. A default IIS install with ASP.NET enabled is vulnerable.
+- **Affected:** Windows Server 2012 through 2025. ASP.NET Core and .NET 5+ are not affected.
+- **Status:** exploited in the wild since December 8–9, 2026, and public proof-of-concept code exists.
+- **Fix:** the December 8, 2026 .NET Framework update, plus a restart. Windows Server 2012, 2012 R2 and 2008 R2 get no fix: take
+  them off the internet and migrate them.
 
 ## What the queries hunt
 
