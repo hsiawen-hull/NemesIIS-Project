@@ -8,6 +8,8 @@ IIS. Microsoft fixed it in the December 8, 2026 .NET Framework updates.
 | `kql/nemesiis_hunts_sentinel.kql` | Microsoft Sentinel / Log Analytics |
 | `kql/nemesiis_hunts_defender.kql` | Microsoft Defender XDR Advanced Hunting |
 | `logscale/nemesiis_hunts_falcon.logscale` | CrowdStrike Falcon (LogScale / Next-Gen SIEM event search) |
+| `fortisiem/nemesiis_hunts_fortisiem.txt` | FortiSIEM (Analytics search or rule filter; needs Sysmon or 4688 command lines for host hunts) |
+| `kql/nemesiis_public_hashes_defender.kql` | Defender XDR: publicly reported hashes, file names and hosts, with sources |
 
 Each query in a file runs on its own.
 
@@ -60,6 +62,15 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
 - **Compiles:** bursts of page compiles under `Temporary ASP.NET Files`.
 - **Detections:** the Falcon detections that fired (IISLaunchCmd, Webshell, Script Written Under IIS Tree).
 - **Files and network:** web shell or staging file writes, and outbound internet connections from the IIS worker.
+
+### FortiSIEM
+- **IIS requests:** exploit request shapes in `IIS-Web-*` events (a 404 is not proof of safety; 400 = rejected by the fix).
+- **Processes:** `w3wp.exe` starting shells or recon tools, proof-of-execution and marker command lines, machineKey theft,
+  and the VB compiler building the attacker's page (Sysmon event 1 or Security 4688).
+- **Files:** compiled payload pages in `Temporary ASP.NET Files` (Sysmon event 11).
+- **FortiGate IPS and public IOCs:** IPS detections by CVE, and the publicly reported hashes and hosts.
+- Event types and attribute names come from the FortiSIEM 7.5.1 Event Data Model. Check the syntax notes at the top of the
+  file against your version. Every pattern was tested against real exploitation data before publishing.
 
 ### Defender XDR
 - **Processes:** `w3wp.exe` child processes, PowerShell download cradles, and the VB compiler building the WinSxS page.

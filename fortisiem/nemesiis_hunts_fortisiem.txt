@@ -1,0 +1,75 @@
+// NemesIIS (CVE-2026-142748) hunts for FortiSIEM (Analytics > Search, or a rule SubPattern filter). Built 2026-12-09.
+// Event types and attribute names are from the FortiSIEM 7.5.1 Event Data Model (docs.fortinet.com):
+//   Process Creation:  Win-Sysmon-1-Create-Process  -> procName, parentProcName, command, hashSHA256/hashSHA1/hashMD5
+//   File Activity:     Win-Sysmon-11-FileCreate     -> fileName, procName
+//   Web Activity:      IIS-Web-*                    -> uriStem, uriQuery, httpStatusCode, srcIpAddr, httpUserAgent
+//   Network Security:  FortiGate-ips-signature-*    -> attackName, ipsSignatureId, vulnCVEId, srcIpAddr
+// Filter form (attribute OPERATOR value, AND/OR) follows Fortinet's published rule library.
+//
+// Syntax notes - check these against your build before relying on a "no results":
+//   - REGEXP values below use (?i) for case-insensitive matching. If your version rejects it, remove (?i).
+//   - If your filter box needs escaped backslashes, double every \ in the REGEXP values.
+//   - Win-Security-4688 (process creation without Sysmon) is included where it maps to the same attributes; confirm in your
+//     parser that the 4688 command line lands in "command". Without Sysmon or 4688 command-line auditing, hunts 2-5 see nothing.
+//   - Time range: start 2026-12-08 00:00 UTC. Exploitation was seen from 2026-12-08 ~23:50 UTC.
+
+
+// ---- 1. IIS: exploit request shapes ----
+// IIS may log the curly quote literally (”) and the Unicode line separators as spaces, which splits the payload across uriStem,
+// uriQuery and later fields. A 404 does NOT mean the host was safe (the vulnerable code can run and still return 404).
+// After the fix, the same requests got HTTP 400. HTTP 200 on these shapes = the payload ran.
+// Group by: srcIpAddr, hostName, httpStatusCode
+eventType REGEXP "^IIS-Web-"
+AND ( uriStem REGEXP "(?i)WinSxS|aspnet_webadmin|”|%E2%80%9[CD]|%EF%BC%82"
+   OR uriStem REGEXP "(?i)Shared.Sub|#If.P|#Const.P|End.Sub|Sub.R\(|X-Marker|WScript\.Shell|HttpContext\.Current"
+   OR uriQuery REGEXP "(?i)Shared.Sub|#If.P|X-Marker|WScript\.Shell|HttpContext\.Current|%E2%80%A8" )
+
+
+// ---- 2. IIS worker starting a shell or recon tool ----
+// Group by: hostName, procName, command
+eventType IN ("Win-Sysmon-1-Create-Process", "Win-Security-4688")
+AND parentProcName REGEXP "(?i)w3wp\.exe$"
+AND procName REGEXP "(?i)\\(cmd|powershell|pwsh|whoami|net1?|nltest|certutil|curl|bitsadmin|rundll32|regsvr32|mshta|wscript|cscript|systeminfo|tasklist|hostname|ipconfig|findstr|reg)\.exe$"
+
+
+// ---- 3. Scanner proof-of-execution and post-exploitation command lines ----
+// Seen on real hosts: cmd /c whoami&echo RCE:&set /a <n>-1, and "echo NEMESIIS<id>" section markers in a scripted recon stage.
+eventType IN ("Win-Sysmon-1-Create-Process", "Win-Security-4688")
+AND command REGEXP "(?i)whoami\s*&\s*echo\s+\S*:?\s*&\s*set\s+/a|echo\s+NEMESIIS[0-9a-z]{3,}|__NEMESIIS_DONE__|ConPtyShell"
+
+
+// ---- 4. machineKey theft after exploitation (survives patching) ----
+// Seen on a real host: findstr /s /i machineKey over config folders + reg query ...\ASP.NET\4.0.30319.0\AutoGenKeys.
+// Any hit: rotate the machine keys (validation + decryption) on that server and on any server sharing them.
+eventType IN ("Win-Sysmon-1-Create-Process", "Win-Security-4688")
+AND command REGEXP "(?i)machineKey|AutoGenKeys|validationKey|decryptionKey"
+
+
+// ---- 5. VB compiler started by the IIS worker (the attacker's page being compiled) ----
+// Every NemesIIS payload is compiled with vbc.exe under w3wp.exe. Sites really written in VB do this after a deploy or
+// app-pool start too; look for compiles at odd hours or matching hunt 1 requests on the same host.
+eventType IN ("Win-Sysmon-1-Create-Process", "Win-Security-4688")
+AND parentProcName REGEXP "(?i)w3wp\.exe$"
+AND procName REGEXP "(?i)\\vbc\.exe$"
+
+
+// ---- 6. Compiled payload page written to Temporary ASP.NET Files ----
+// Header-only payloads compile but start no process, so hunts 2-4 stay empty while the host was still vulnerable and hit.
+// Group by: hostName, fileName
+eventType = "Win-Sysmon-11-FileCreate"
+AND fileName REGEXP "(?i)Temporary ASP\.NET Files\\.*\\App_Web_default\.aspx\.[0-9a-f]+\.[a-z0-9]+\.dll$"
+
+
+// ---- 7. FortiGate IPS detections for NemesIIS ----
+// Matches on the CVE where FortiGuard sets it, and on the payload markers if they surface in the signature name.
+eventType REGEXP "^FortiGate-ips-signature-"
+AND ( vulnCVEId = "CVE-2026-142748" OR attackName REGEXP "(?i)NemesIIS|ASP\.NET.*(Path|Code).*(Injection|Execution)|IIS.*Remote.Code" )
+
+
+// ---- 8. Publicly reported hashes and hosts (TLP:CLEAR, see kql/nemesiis_public_hashes_defender.kql for sources) ----
+// Rapid7 "Wmdrb" (Cobalt Strike stager script); Rapid7/Field Effect payload hosts.
+hashSHA256 = "49802358d111c1e28a9919f50cc3e42f146381ec27bf3135c32035866ff3f377"
+OR hashSHA1 = "184c24db0ae29cc0411c4e69675a94f40c16c224"
+OR hashMD5 = "46c4c75c8187157b3ba1fdfa649a0ed0"
+
+destIpAddr IN ("38.33.137.165", "149.104.111.71")
