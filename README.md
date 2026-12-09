@@ -77,6 +77,21 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
   not run. They contain no exploit code.
 - **IP indicators:** this repository does not publish IP indicators. The queries look for behaviour, which outlasts rotating infrastructure.
 
+## Lessons from a real incident (2026-12-09)
+
+- **Telemetry often shows a scanner, not an intruder.** On the host these hunts were built from, the only commands were an
+  automated proof-of-execution check (`whoami` plus an arithmetic echo). Even so, a scanner that can run `whoami` can run
+  anything: treat the host as compromised until it's patched and checked.
+- **IIS logs may not hold the attacker IP.** Behind a load balancer or WAF, every request comes from one front-end address.
+  Pull the front-end's own access log. Its IPS may also log only the requests it flagged, which aren't necessarily the ones that
+  worked.
+- **Check that EDR blocks.** The exploitation was detected but not blocked, because the IIS detections were detect-only. Use a
+  prevention policy that stops `w3wp.exe` from starting shells.
+- **Rule out your own tools.** Antivirus scanning (for example Defender opening web-root files), IT-automation scripts and
+  inventory agents produced most of the "suspicious" telemetry around the exploit time.
+- **Clean up after patching.** Delete the compiled exploit pages in `Temporary ASP.NET Files` and recycle the application pool.
+  While you're in the web roots, remove stray `.bak` copies of scripts.
+
 ## More information
 
 | Source | Link |

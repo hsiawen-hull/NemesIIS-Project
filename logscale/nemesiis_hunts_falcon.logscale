@@ -8,6 +8,13 @@
 //   2. Within ~2 seconds, w3wp.exe starts cmd.exe. Falcon raised IISLaunchCmd, Webshell and an OverWatch "Experimental" detection.
 //   3. A scanner-style proof command: cmd /c whoami&echo RCE:&set /a <n>-1
 // Header-only payloads (an X-Marker probe) compile a DLL but start no process. Hunt 3 catches those.
+//
+// Triage notes from that host:
+//   - The exploitation detections ran in detect-only mode (PatternDisposition 0): nothing was blocked. Check your IIS
+//     prevention policy.
+//   - RansomwareOpenFile events on web-root files around the exploit time came from MsMpEng.exe (Defender scanning). Resolve
+//     ContextProcessId before treating them as attacker file access.
+//   - The account behind the shell was the IIS app-pool identity (logon type 5), not a user account.
 
 // ---- 1. IIS worker starting a shell or a living-off-the-land tool ----
 #event_simpleName=ProcessRollup2 event_platform=Win
@@ -43,3 +50,8 @@ DetectName=/IISLaunchCmd|Webshell|Script Written Under IIS Tree|On-Sensor Multi-
 | ContextBaseFileName=/^(w3wp|cmd|powershell|pwsh|curl)\.exe$/i
 | !cidr(RemoteAddressIP4, subnet=["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16"])
 | table([@timestamp, ComputerName, ContextBaseFileName, RemoteAddressIP4, RemotePort], limit=1000)
+
+// ---- 7. Exploitation detections that were not blocked (detect-only) ----
+DetectName=/IISLaunchCmd|Webshell|Script Written Under IIS Tree/i
+| PatternDisposition=0
+| groupBy([ComputerName, DetectName], function=[count(as=hits), min(@timestamp, as=first), max(@timestamp, as=last)])
