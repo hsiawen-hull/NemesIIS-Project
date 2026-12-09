@@ -1,22 +1,27 @@
 // NemesIIS (CVE-2026-142748) hunts for Microsoft Sentinel. Built 2026-12-09 from the public PoC request analysis.
 // Each query runs on its own (start time 2026-12-08 00:00 UTC is inlined). Exploitation was reported from 12-08 ~23:2x UTC.
 // Request-pattern hunts read IIS, firewall and WAF logs. Host hunts need the Defender XDR connector (Device*) or 4688 auditing.
-// IIS W3C logs write the curly quote as ", U+2028 as ?, and a space as +. They also drop the /(X(..))/ cookieless segment.
+// IIS W3C logs may write the curly quote as ” or ", and U+2028 as a space or ?. They also drop the /(X(..))/ cookieless segment.
 
 
 // ---- 1. IIS W3C logs: exploit request shapes (high fidelity) ----
+// Seen on a real exploited host (2026-12-09): IIS wrote the curly quote as a literal ” and the Unicode line separators as
+// spaces, which splits the payload across csUriStem, csUriQuery and later columns. So the quote is matched in every form
+// and the VB markers are searched across the whole row.
 W3CIISLog
 | where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
-| extend uri = strcat(csUriStem, "?", csUriQuery)
+| extend row = tostring(pack_all())
 | extend
-    DirectiveClose = csUriStem matches regex @'"\s*,\s*(\d+|&[HhOo][0-9A-Fa-f]+)\s*\)\s*\?',   // ",1)<U+2028>
-    WinSxS        = uri has_any ("WinSxS", "aspnet_webadmin"),
-    DotSegment    = csUriStem contains "/.../" or csUriStem contains "/..+/" or csUriStem contains "/.. /",
-    VbMarkers     = uri has_any ("Shared+Sub", "Shared Sub", "#If+P", "#Const+P", "End+Sub", "Sub+R(")
-| where DirectiveClose or WinSxS or (DotSegment and (VbMarkers or csUriStem contains "\""))
+    DirectiveClose = csUriStem matches regex @'["\x{201C}\x{201D}\x{FF02}]\s*,\s*(\d+|&[HhOo][0-9A-Fa-f]+)\s*\)'
+                     or row matches regex @'(%E2%80%9[CDcd]|%EF%BC%82)[^ ]*,\s*\d+\s*\)',
+    WinSxS        = row has_any ("WinSxS", "aspnet_webadmin"),
+    DotSegment    = row contains "/.../" or row contains "/..+/" or row contains "/.. /" or row contains @"?\..\..",
+    VbMarkers     = row has_any ("Shared+Sub", "Shared Sub", "#If+P", "#Const+P", "End+Sub", "Sub+R(", "HttpContext.Current", "X-Marker", "WScript.Shell")
+| where DirectiveClose or WinSxS or (DotSegment and VbMarkers)
 | extend Score = toint(DirectiveClose) * 3 + toint(WinSxS) * 2 + toint(DotSegment) + toint(VbMarkers) * 2
-| project TimeGenerated, Computer, sSiteName, sIP, cIP, csMethod, csUriStem, csUriQuery, scStatus, scSubStatus,
-          csUserAgent, Score, DirectiveClose, WinSxS, DotSegment, VbMarkers
+| extend RanCode = scStatus == 200 and (DirectiveClose or VbMarkers)     // 200 on the exploit shape = the payload compiled and ran
+| project TimeGenerated, Computer, sSiteName, sIP, cIP, csMethod, csUriStem, csUriQuery, scStatus, csUserAgent, Score, RanCode,
+          DirectiveClose, WinSxS, DotSegment, VbMarkers
 | order by Score desc, TimeGenerated asc
 
 // ---- 2. IIS: payload ran (500 or 200 on a suspicious stem) and the same client came back ----
