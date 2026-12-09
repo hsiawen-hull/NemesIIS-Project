@@ -1,0 +1,63 @@
+// NemesIIS (CVE-2026-142748) hunts for Microsoft Defender XDR Advanced Hunting. Built 2026-12-09.
+// Each query runs on its own. Defender has no IIS request logs, so these hunt what happens on the host after exploitation. Use the Sentinel file for
+// request-pattern hunts. Advanced Hunting keeps 30 days; start at 2026-12-08.
+
+
+// ---- 1. w3wp.exe starting shells or recon tools ----
+DeviceProcessEvents
+| where Timestamp >= datetime(2026-12-08T00:00:00Z)
+| where InitiatingProcessFileName =~ "w3wp.exe"
+| where FileName in~ ("cmd.exe","powershell.exe","pwsh.exe","whoami.exe","net.exe","net1.exe","nltest.exe","certutil.exe",
+                      "bitsadmin.exe","rundll32.exe","regsvr32.exe","mshta.exe","wscript.exe","cscript.exe","curl.exe","tasklist.exe","systeminfo.exe")
+| project Timestamp, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessCommandLine,
+          InitiatingProcessAccountName, ReportId, DeviceId
+| order by Timestamp asc
+
+// ---- 2. PowerShell download cradles under w3wp (long-path PoC: Process.Start(powershell IEX download)) ----
+DeviceProcessEvents
+| where Timestamp >= datetime(2026-12-08T00:00:00Z)
+| where InitiatingProcessParentFileName =~ "w3wp.exe" or InitiatingProcessFileName =~ "w3wp.exe"
+| where FileName in~ ("powershell.exe","pwsh.exe")
+| where ProcessCommandLine has_any ("IEX","Invoke-Expression","DownloadString","DownloadFile","Invoke-WebRequest","iwr ","Net.WebClient","-enc","-EncodedCommand","FromBase64String")
+| project Timestamp, DeviceName, ProcessCommandLine, InitiatingProcessCommandLine, ReportId, DeviceId
+
+// ---- 3. VB compiler run for the WinSxS webadmin page or with a curly quote ----
+DeviceProcessEvents
+| where Timestamp >= datetime(2026-12-08T00:00:00Z)
+| where InitiatingProcessFileName =~ "w3wp.exe" and FileName in~ ("vbc.exe","csc.exe")
+| where ProcessCommandLine has_any ("WinSxS","aspnet_webadmin") or ProcessCommandLine has "”" or ProcessCommandLine has "“"
+| project Timestamp, DeviceName, FileName, ProcessCommandLine, InitiatingProcessCommandLine, ReportId, DeviceId
+
+// ---- 4. Files written to Temporary ASP.NET Files or web roots by w3wp or its shells ----
+DeviceFileEvents
+| where Timestamp >= datetime(2026-12-08T00:00:00Z)
+| where ActionType in ("FileCreated","FileModified","FileRenamed")
+| where InitiatingProcessFileName in~ ("w3wp.exe","cmd.exe","powershell.exe","pwsh.exe")
+| where (FolderPath has @"\Temporary ASP.NET Files\" and FileName endswith ".vb")
+     or ((FolderPath has @"\inetpub\" or FolderPath has @"\wwwroot\")
+         and FileName has_any (".aspx",".ashx",".asmx",".asp",".config",".dll"))
+| project Timestamp, DeviceName, ActionType, FolderPath, FileName, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId, DeviceId
+| order by Timestamp asc
+
+// ---- 5. Outbound connections from w3wp or its child shells to the internet (payload download, reverse shell) ----
+DeviceNetworkEvents
+| where Timestamp >= datetime(2026-12-08T00:00:00Z)
+| where InitiatingProcessFileName in~ ("w3wp.exe","powershell.exe","pwsh.exe","cmd.exe")
+     and (InitiatingProcessFileName =~ "w3wp.exe" or InitiatingProcessParentFileName =~ "w3wp.exe")
+| where RemoteIPType == "Public" and ActionType == "ConnectionSuccess"
+| summarize First=min(Timestamp), Last=max(Timestamp), Conns=count(), Ports=make_set(RemotePort, 10), Urls=make_set(RemoteUrl, 10)
+    by DeviceName, InitiatingProcessFileName, RemoteIP
+| order by First asc
+
+// ---- 6. Defender alerts on IIS hosts since 12-08 (web shell, suspicious w3wp child, etc.) ----
+AlertEvidence
+| where Timestamp >= datetime(2026-12-08T00:00:00Z)
+| where EntityType == "Process" and (FileName =~ "w3wp.exe" or ProcessCommandLine has "w3wp")
+| join kind=inner (AlertInfo | where Timestamp >= datetime(2026-12-08T00:00:00Z)) on AlertId
+| project Timestamp, AlertId, Title, Severity, Category, DeviceName, ProcessCommandLine
+| order by Timestamp asc
+
+// ---- 7. Which IIS hosts have the December .NET update? (TVM; recent DeviceTvm data needed) ----
+DeviceTvmSoftwareVulnerabilities
+| where CveId == "CVE-2026-142748"
+| summarize Missing=make_set(RecommendedSecurityUpdate) by DeviceName, OSPlatform, OSVersion, SoftwareName, SoftwareVersion

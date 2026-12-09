@@ -1,0 +1,84 @@
+// NemesIIS (CVE-2026-142748) hunts for Microsoft Sentinel. Built 2026-12-09 from the public PoC request analysis.
+// Each query runs on its own (start time 2026-12-08 00:00 UTC is inlined). Exploitation was reported from 12-08 ~23:2x UTC.
+// Request-pattern hunts read IIS, firewall and WAF logs. Host hunts need the Defender XDR connector (Device*) or 4688 auditing.
+// IIS W3C logs write the curly quote as ", U+2028 as ?, and a space as +. They also drop the /(X(..))/ cookieless segment.
+
+
+// ---- 1. IIS W3C logs: exploit request shapes (high fidelity) ----
+W3CIISLog
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| extend uri = strcat(csUriStem, "?", csUriQuery)
+| extend
+    DirectiveClose = csUriStem matches regex @'"\s*,\s*(\d+|&[HhOo][0-9A-Fa-f]+)\s*\)\s*\?',   // ",1)<U+2028>
+    WinSxS        = uri has_any ("WinSxS", "aspnet_webadmin"),
+    DotSegment    = csUriStem contains "/.../" or csUriStem contains "/..+/" or csUriStem contains "/.. /",
+    VbMarkers     = uri has_any ("Shared+Sub", "Shared Sub", "#If+P", "#Const+P", "End+Sub", "Sub+R(")
+| where DirectiveClose or WinSxS or (DotSegment and (VbMarkers or csUriStem contains "\""))
+| extend Score = toint(DirectiveClose) * 3 + toint(WinSxS) * 2 + toint(DotSegment) + toint(VbMarkers) * 2
+| project TimeGenerated, Computer, sSiteName, sIP, cIP, csMethod, csUriStem, csUriQuery, scStatus, scSubStatus,
+          csUserAgent, Score, DirectiveClose, WinSxS, DotSegment, VbMarkers
+| order by Score desc, TimeGenerated asc
+
+// ---- 2. IIS: payload ran (500 or 200 on a suspicious stem) and the same client came back ----
+// A 200/500 on the exploit shape means the request reached page compilation; 500 is typical after the payload runs.
+// W3CIISLog
+// | where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+// | where csUriStem matches regex @'"\s*,\s*(\d+|&[HhOo][0-9A-Fa-f]+)\s*\)\s*\?' or csUriStem has_any ("WinSxS","aspnet_webadmin")
+// | summarize First=min(TimeGenerated), Last=max(TimeGenerated), Hits=count(), Statuses=make_set(scStatus), Stems=make_set(csUriStem, 5)
+//     by Computer, sSiteName, cIP, csUserAgent
+// | where Statuses has_any ("200","500")
+
+// ---- 3. Firewall / WAF / proxy logs in CommonSecurityLog (Palo Alto, Fortinet, FortiADC via CEF) ----
+CommonSecurityLog
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| extend url = coalesce(RequestURL, tostring(extract(@'request=([^ ]+)', 1, AdditionalExtensions)))
+| where isnotempty(url)
+| extend path = tostring(split(url, "?")[0])
+| where path matches regex @'(?i)(%e2%80%9[cd]|%ef%bc%82|%u201[cd]|%uff02).*(%e2%80%a[89]|%c2%85|%u202[89]|%u0085)'
+     or path matches regex @'(?i)(/|%2f|\\|%5c)windows(/|%2f|\\|%5c)winsxs(/|%2f|\\|%5c)|aspnet_webadmin'
+     or Activity has "NemesIIS" or Message has "NemesIIS" or Activity has "CVE-2026-142748"
+     or Activity has "Windows SMB Protection Violation"      // Check Point CPAI-2026-19574 log name (vendor error)
+| project TimeGenerated, DeviceVendor, DeviceProduct, Activity, DeviceAction, SourceIP, DestinationIP, DestinationPort, url
+| order by TimeGenerated asc
+
+// ---- 4. w3wp.exe starting shells or recon tools (Defender XDR connector) ----
+DeviceProcessEvents
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| where InitiatingProcessFileName =~ "w3wp.exe"
+| where FileName in~ ("cmd.exe","powershell.exe","pwsh.exe","whoami.exe","net.exe","net1.exe","nltest.exe","certutil.exe",
+                      "bitsadmin.exe","rundll32.exe","regsvr32.exe","mshta.exe","wscript.exe","cscript.exe","curl.exe","tasklist.exe","systeminfo.exe")
+| project TimeGenerated, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessCommandLine,
+          InitiatingProcessAccountName, ReportId
+| order by TimeGenerated asc
+
+// ---- 4b. Same without MDE: Windows Security 4688 (process creation auditing must be on) ----
+SecurityEvent
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z) and EventID == 4688
+| where ParentProcessName endswith @"\w3wp.exe"
+| where NewProcessName has_any (@"\cmd.exe", @"\powershell.exe", @"\pwsh.exe", @"\whoami.exe", @"\certutil.exe", @"\rundll32.exe", @"\mshta.exe", @"\curl.exe")
+| project TimeGenerated, Computer, SubjectUserName, NewProcessName, CommandLine, ParentProcessName
+
+// ---- 5. VB compiler run for the WinSxS webadmin page or with a curly quote in its inputs ----
+DeviceProcessEvents
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| where InitiatingProcessFileName =~ "w3wp.exe" and FileName in~ ("vbc.exe","csc.exe")
+| where ProcessCommandLine has_any ("WinSxS","aspnet_webadmin") or ProcessCommandLine has "”" or ProcessCommandLine has "“"
+| project TimeGenerated, DeviceName, FileName, ProcessCommandLine, InitiatingProcessCommandLine
+
+// ---- 6. ASP.NET event 1309 "Cannot use a leading .. to exit above the top directory" (Application log in Event table) ----
+Event
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| where EventLog == "Application" and EventID == 1309 and Source startswith "ASP.NET"
+| where RenderedDescription has "leading .." or RenderedDescription has "WinSxS" or RenderedDescription has "aspnet_webadmin"
+| project TimeGenerated, Computer, RenderedDescription
+
+// ---- 7. New files in Temporary ASP.NET Files or web roots written by w3wp (web shell / payload staging) ----
+DeviceFileEvents
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| where ActionType in ("FileCreated","FileModified","FileRenamed")
+| where InitiatingProcessFileName in~ ("w3wp.exe","cmd.exe","powershell.exe","pwsh.exe")
+| where (FolderPath has @"\Temporary ASP.NET Files\" and FileName endswith ".vb")
+     or ((FolderPath has @"\inetpub\" or FolderPath has @"\wwwroot\")
+         and FileName has_any (".aspx",".ashx",".asmx",".asp",".config",".dll"))
+| project TimeGenerated, DeviceName, ActionType, FolderPath, FileName, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine
+| order by TimeGenerated asc
