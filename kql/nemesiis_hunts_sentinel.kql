@@ -87,3 +87,33 @@ DeviceFileEvents
          and FileName has_any (".aspx",".ashx",".asmx",".asp",".config",".dll"))
 | project TimeGenerated, DeviceName, ActionType, FolderPath, FileName, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine
 | order by TimeGenerated asc
+
+// ---- 8. Compile-then-shell: a page compiled in Temporary ASP.NET Files, then w3wp starts a process within 30 s ----
+// This is the exploitation sequence seen on a real host (2026-12-09): vbc.exe wrote App_Web_*.dll, then w3wp -> cmd.exe 2 s later.
+let compiles = DeviceFileEvents
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| where FolderPath has @"\Temporary ASP.NET Files\" and FileName startswith "App_Web_" and FileName endswith ".dll"
+| project CompileTime=TimeGenerated, DeviceId, DeviceName, CompiledFile=FileName;
+DeviceProcessEvents
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| where InitiatingProcessFileName =~ "w3wp.exe"
+| join kind=inner compiles on DeviceId
+| where TimeGenerated between (CompileTime .. CompileTime + 30s)
+| project TimeGenerated, DeviceName, CompileTime, CompiledFile, FileName, ProcessCommandLine, AccountName
+
+// ---- 9. Scanner proof-of-execution command ("cmd /c whoami&echo RCE:&set /a N-1") and other post-exploit markers ----
+DeviceProcessEvents
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| where ProcessCommandLine matches regex @"(?i)whoami\s*&\s*echo\s+\S*:?\s*&\s*set\s+/a"
+     or ProcessCommandLine has_any ("__NEMESIIS_DONE__", "Invoke-ConPtyShell", "ConPtyShell")
+| project TimeGenerated, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName
+
+// ---- 10. Kemp LoadMaster / other syslog WAF-IPS lines carrying the exploit payload ----
+// Seen on a real Kemp: "Detect: Unusual URL [src:port->dst:port] '/(X(A))/:”,1) #If P=0 End Sub Shared Sub New ..." (sid 1113).
+// The source IP is the attacker (unlike IIS logs behind a proxy). Payloads contain U+2028, which some parsers treat as a line break.
+Syslog
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| where SyslogMessage has_any ("Shared Sub New", "#If P=0", "Sub R(__ctrl)", "aspnet_webadmin", "WinSxS") or SyslogMessage contains "”,1)"
+| extend SrcIP = extract(@"\[([0-9a-fA-F:.]+?):\d+->", 1, SyslogMessage)
+| summarize First=min(TimeGenerated), Last=max(TimeGenerated), Hits=count(), Hosts=make_set(HostName, 5) by SrcIP
+| order by Hits desc

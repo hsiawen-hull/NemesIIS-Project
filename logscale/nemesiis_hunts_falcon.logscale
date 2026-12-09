@@ -1,0 +1,45 @@
+// NemesIIS (CVE-2026-142748) hunts for CrowdStrike Falcon (LogScale / Next-Gen SIEM, Event Search).
+// Built 2026-12-09 from what a real exploited host looked like in Falcon telemetry. Each query runs on its own;
+// set the time picker to start at 2026-12-08.
+//
+// What exploitation looked like:
+//   1. w3wp.exe compiles the attacker's page. vbc.exe writes App_Web_*.vb + App_Web_default.aspx.<hash>.<rand>.dll under
+//      Temporary ASP.NET Files. Falcon raised "Script Written Under IIS Tree".
+//   2. Within ~2 seconds, w3wp.exe starts cmd.exe. Falcon raised IISLaunchCmd, Webshell and an OverWatch "Experimental" detection.
+//   3. A scanner-style proof command: cmd /c whoami&echo RCE:&set /a <n>-1
+// Header-only payloads (an X-Marker probe) compile a DLL but start no process. Hunt 3 catches those.
+
+// ---- 1. IIS worker starting a shell or a living-off-the-land tool ----
+#event_simpleName=ProcessRollup2 event_platform=Win
+| ParentBaseFileName=/^w3wp\.exe$/i
+| FileName=/^(cmd|powershell|pwsh|whoami|net1?|nltest|certutil|curl|bitsadmin|rundll32|regsvr32|mshta|wscript|cscript|systeminfo|tasklist|appcmd)\.exe$/i
+| table([@timestamp, ComputerName, UserName, FileName, CommandLine, ParentBaseFileName, SHA256HashData], limit=1000)
+
+// ---- 2. Scanner proof-of-execution and post-exploitation command lines ----
+#event_simpleName=ProcessRollup2 event_platform=Win
+| CommandLine=/whoami\s*&\s*echo\s+\S*:?\s*&\s*set\s+\/a|__NEMESIIS_DONE__|\\temp\\nmx_[0-9a-f]{8}\.txt|Invoke-ConPtyShell|ConPtyShell|tohelp\.aspx/i
+| table([@timestamp, ComputerName, UserName, FileName, CommandLine, ParentBaseFileName], limit=1000)
+
+// ---- 3. Pages compiled under Temporary ASP.NET Files (every exploit request compiles one) ----
+// Normal after a deploy or app-pool start. Look for compiles at odd hours with no deploy, or bursts that match exploit request
+// times in IIS / WAF logs. The DLL hashes are unique per payload: use them for cleanup, not as cross-host IOCs.
+#event_simpleName=/^(NewScriptWritten|NewExecutableWritten|PeFileWritten)$/ event_platform=Win
+| TargetFileName=/Temporary ASP\.NET Files\\.*\\App_Web_/i
+| TargetFileName=/(\.vb$|App_Web_default\.aspx\.[0-9a-f]+\.[a-z0-9]+\.dll$)/i
+| bucket(span=1m, field=[ComputerName], function=count(as=compiles))
+| compiles >= 2
+
+// ---- 4. Falcon detections that fired on exploitation ----
+DetectName=/IISLaunchCmd|Webshell|Script Written Under IIS Tree|On-Sensor Multi-Process Atomic Behavior/i
+| table([@timestamp, ComputerName, DetectName, DetectSeverity, Tactic, Technique, FileName, CommandLine], limit=1000)
+
+// ---- 5. Web shells and payload staging written by w3wp or its children ----
+#event_simpleName=/^(NewScriptWritten|NewExecutableWritten|PeFileWritten|WebScriptFileWritten)$/ event_platform=Win
+| TargetFileName=/\\(inetpub|wwwroot)\\.*\.(aspx|ashx|asmx|asp|config|dll)$|\\Windows\\Temp\\(nmx_[0-9a-f]{8}|o_[0-9a-f]{6})\.txt$/i
+| table([@timestamp, ComputerName, TargetFileName, SHA256HashData, ContextImageFileName], limit=1000)
+
+// ---- 6. Outbound internet connections from the IIS worker (payload download / reverse shell) ----
+#event_simpleName=NetworkConnectIP4 event_platform=Win
+| ContextBaseFileName=/^(w3wp|cmd|powershell|pwsh|curl)\.exe$/i
+| !cidr(RemoteAddressIP4, subnet=["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16"])
+| table([@timestamp, ComputerName, ContextBaseFileName, RemoteAddressIP4, RemotePort], limit=1000)

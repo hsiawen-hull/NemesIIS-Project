@@ -7,12 +7,23 @@ IIS. Microsoft fixed it in the December 8, 2026 .NET Framework updates.
 |---|---|
 | `kql/nemesiis_hunts_sentinel.kql` | Microsoft Sentinel / Log Analytics |
 | `kql/nemesiis_hunts_defender.kql` | Microsoft Defender XDR Advanced Hunting |
+| `logscale/nemesiis_hunts_falcon.logscale` | CrowdStrike Falcon (LogScale / Next-Gen SIEM event search) |
 
 Each query in a file runs on its own.
 
+**Updated 2026-12-09 from a real exploited host.** On that host, exploitation looked like this:
+1. `w3wp.exe` compiled the attacker's page: `vbc.exe` wrote `App_Web_*.vb` and an `App_Web_default.aspx.*.dll` under
+   `Temporary ASP.NET Files`.
+2. About two seconds later, `w3wp.exe` started `cmd /c whoami&echo RCE:&set /a <n>-1`, a scanner's proof-of-execution check.
+
+Payloads that only set a header compile a DLL but start no process.
+
+IIS logged the curly quote literally and the line separators as spaces, which splits the payload across W3C columns. A WAF/IPS
+syslog line (Kemp LoadMaster) carried the full payload and the real source IP.
+
 **How these were built:** we reverse-engineered the public proofs of concept by reading their request-building code. We ran
-none of them. The URL patterns match the request shape every variant shares. As of 2026-12-09 there are **no known attacker IP
-clusters** for this activity, so these hunts look at request and host behaviour, not IP indicators.
+none of them. The URL patterns match the request shape every variant shares. The hunts look at request and host behaviour, not IP indicators: the attacker infrastructure seen so far rotates through
+cloud VPS and proxy hosts.
 
 **Found an error or a false positive?** Please report it to notifications@cccsecuritycenter.org.
 
@@ -39,6 +50,17 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
   - ASP.NET event 1309 ("leading .."), from the Application log;
   - files written to `Temporary ASP.NET Files` or web roots.
 
+### Defender XDR and Sentinel (added 2026-12-09)
+- **Compile-then-shell:** a page compiled in `Temporary ASP.NET Files`, then `w3wp.exe` starting a process within 30 seconds.
+- **Proof-of-execution:** the scanner's command, plus other post-exploitation markers.
+- **Sentinel only:** WAF/IPS syslog lines carrying the payload, summarised by source IP.
+
+### CrowdStrike Falcon
+- **Processes:** `w3wp.exe` child processes, and proof-of-execution or post-exploitation command lines.
+- **Compiles:** bursts of page compiles under `Temporary ASP.NET Files`.
+- **Detections:** the Falcon detections that fired (IISLaunchCmd, Webshell, Script Written Under IIS Tree).
+- **Files and network:** web shell or staging file writes, and outbound internet connections from the IIS worker.
+
 ### Defender XDR
 - **Processes:** `w3wp.exe` child processes, PowerShell download cradles, and the VB compiler building the WinSxS page.
 - **Files and network:** writes to web roots and `Temporary ASP.NET Files`, and outbound connections from IIS.
@@ -53,7 +75,7 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
   take them off the internet and migrate them.
 - **What they're built from:** the public advisories, the researchers' write-ups and the public proof-of-concept code, read but
   not run. They contain no exploit code.
-- **IP indicators:** there are no known attacker IP clusters yet. Check the links below for updates.
+- **IP indicators:** this repository does not publish IP indicators. The queries look for behaviour, which outlasts rotating infrastructure.
 
 ## More information
 

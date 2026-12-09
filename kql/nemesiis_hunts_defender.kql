@@ -61,3 +61,23 @@ AlertEvidence
 DeviceTvmSoftwareVulnerabilities
 | where CveId == "CVE-2026-142748"
 | summarize Missing=make_set(RecommendedSecurityUpdate) by DeviceName, OSPlatform, OSVersion, SoftwareName, SoftwareVersion
+
+// ---- 8. Compile-then-shell: a page compiled in Temporary ASP.NET Files, then w3wp starts a process within 30 s ----
+// This is the exploitation sequence seen on a real host (2026-12-09): vbc.exe wrote App_Web_*.dll, then w3wp -> cmd.exe 2 s later.
+let compiles = DeviceFileEvents
+| where Timestamp >= datetime(2026-12-08T00:00:00Z)
+| where FolderPath has @"\Temporary ASP.NET Files\" and FileName startswith "App_Web_" and FileName endswith ".dll"
+| project CompileTime=Timestamp, DeviceId, DeviceName, CompiledFile=FileName;
+DeviceProcessEvents
+| where Timestamp >= datetime(2026-12-08T00:00:00Z)
+| where InitiatingProcessFileName =~ "w3wp.exe"
+| join kind=inner compiles on DeviceId
+| where Timestamp between (CompileTime .. CompileTime + 30s)
+| project Timestamp, DeviceName, CompileTime, CompiledFile, FileName, ProcessCommandLine, AccountName
+
+// ---- 9. Scanner proof-of-execution command ("cmd /c whoami&echo RCE:&set /a N-1") and other post-exploit markers ----
+DeviceProcessEvents
+| where Timestamp >= datetime(2026-12-08T00:00:00Z)
+| where ProcessCommandLine matches regex @"(?i)whoami\s*&\s*echo\s+\S*:?\s*&\s*set\s+/a"
+     or ProcessCommandLine has_any ("__NEMESIIS_DONE__", "Invoke-ConPtyShell", "ConPtyShell")
+| project Timestamp, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName
