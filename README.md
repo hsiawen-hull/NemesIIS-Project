@@ -10,6 +10,12 @@ IIS. Microsoft fixed it in the December 8, 2026 .NET Framework updates.
 
 Each query in a file runs on its own.
 
+**How these were built:** we reverse-engineered the public proofs of concept by reading their request-building code. We ran
+none of them. The URL patterns match the request shape every variant shares. As of 2026-12-09 there are **no known attacker IP
+clusters** for this activity, so these hunts look at request and host behaviour, not IP indicators.
+
+**Found an error or a false positive?** Please report it to notifications@cccsecuritycenter.org.
+
 ## What the queries hunt
 
 ### Sentinel
@@ -35,8 +41,24 @@ Each query in a file runs on its own.
 - **Restart after patching:** a patched server stays exploitable until IIS or the application pool restarts.
 - **Fix:** install the December 2026 .NET Framework update and restart. Windows Server 2012, 2012 R2 and 2008 R2 have no fix:
   take them off the internet and migrate them.
-- **What they're built from:** the public advisories and the published research and proof-of-concept write-ups. They contain
-  no exploit code.
+- **What they're built from:** the public advisories, the researchers' write-ups and the public proof-of-concept code, read but
+  not run. They contain no exploit code.
+- **IP indicators:** there are no known attacker IP clusters yet. Check the links below for updates.
+
+## More information
+
+| Source | Link |
+|---|---|
+| Microsoft Security Update Guide | https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-142748 |
+| Huntress: exploitation of NemesIIS | https://www.huntress.com/blog/nemesiis-exploitation-iis-aspnet |
+| watchTowr: exploited RCE in IIS | https://watchtowr.com/intelligence/nemesiis-microsoft-iis-remote-code-execution-cve-2026-142748/ |
+| watchTowr: FAQ | https://watchtowr.com/intelligence/nemesiis-microsoft-iis-cve-2026-142748-faq/ |
+| Searchlight Cyber: original advisory | https://www.slcyber.io/research/nemesiis |
+| Searchlight Cyber: technical write-up | https://www.slcyber.io/research/nemesiis-writeup |
+| Field Effect: mass exploitation | https://fieldeffect.com/blog/mass-exploitation-nemesiis-cve-2026-142748 |
+| VulnCheck: analysis and Snort/Suricata rules | https://www.vulncheck.com/blog/cve-2026-142748-nemesiis |
+| Microsoft: Azure WAF mitigation | https://techcommunity.microsoft.com/blog/azurenetworksecurityblog/addressing-cve-2026-142748-upgrade-guidance-and-azure-waf-mitigations/4580359 |
+| CISA Known Exploited Vulnerabilities | https://www.cisa.gov/known-exploited-vulnerabilities-catalog |
 
 ## License
 
