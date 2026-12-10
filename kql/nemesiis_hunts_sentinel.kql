@@ -143,6 +143,7 @@ DeviceProcessEvents
 // vbc.exe) while the request itself got HTTP 404 and no process started. That host was vulnerable even though the "w3wp started a
 // shell" hunts were empty. ShellAfter = 0 means: vulnerable and probed, execution not shown. Sites that are really written in VB
 // compile default.aspx legitimately after a deploy or app-pool start; look for compiles at odd hours or matching exploit requests.
+// Matches any compiled page name: other PoC variants and patch checks end in /v.aspx and compile App_Web_v.aspx.*.dll.
 let shells = DeviceProcessEvents
 | where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
 | where InitiatingProcessFileName =~ "w3wp.exe"
@@ -151,7 +152,7 @@ let shells = DeviceProcessEvents
 | project ShellTime=TimeGenerated, DeviceId, ShellCmd=ProcessCommandLine;
 DeviceFileEvents
 | where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
-| where FolderPath has @"\Temporary ASP.NET Files\" and FileName matches regex @"(?i)^App_Web_default\.aspx\.[0-9a-f]+\.[a-z0-9]+\.dll$"
+| where FolderPath has @"\Temporary ASP.NET Files\" and FileName matches regex @"(?i)^App_Web_.+\.dll$"
 | where InitiatingProcessFileName =~ "vbc.exe"
 | join kind=leftouter shells on DeviceId
 | extend Followed = isnotnull(ShellTime) and ShellTime between (TimeGenerated .. TimeGenerated + 30s)
@@ -159,6 +160,7 @@ DeviceFileEvents
 | order by TimeGenerated asc
 
 // ---- 13. IIS exploit request followed by a page compile on the same server (vulnerable, whatever the status code) ----
+// Matches any compiled page name: other PoC variants and patch checks end in /v.aspx and compile App_Web_v.aspx.*.dll.
 // Seen on a real host (2026-12-09): every probe was logged as HTTP 404, yet IIS compiled the attacker's page 1-2 s later. So a 404
 // on the exploit shape does not prove the host is safe; a compile right after it proves it was vulnerable. After the fix the same
 // probes got HTTP 400. Needs W3CIISLog and the Defender XDR connector; host names are matched on the short name.
@@ -171,7 +173,7 @@ let exploit = W3CIISLog
 | project ReqTime=TimeGenerated, Host, cIP, csUriStem, scStatus;
 DeviceFileEvents
 | where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
-| where FolderPath has @"\Temporary ASP.NET Files\" and FileName matches regex @"(?i)^App_Web_default\.aspx\.[0-9a-f]+\.[a-z0-9]+\.dll$"
+| where FolderPath has @"\Temporary ASP.NET Files\" and FileName matches regex @"(?i)^App_Web_.+\.dll$"
 | extend Host = tolower(tostring(split(DeviceName, ".")[0]))
 | project CompileTime=TimeGenerated, Host, DeviceName, FolderPath, SHA256
 | join kind=inner exploit on Host
@@ -180,10 +182,10 @@ DeviceFileEvents
 | order by CompileTime asc
 
 // ---- 14. Your own payload DLL hashes / names: where else, and were they cleaned up? ----
-// Fill in the SHA-256s of the App_Web_default.aspx.*.dll files your compile hunts found. They are built per request, so expect hits
+// Fill in the SHA-256s of the App_Web_*.dll files your compile hunts found. They are built per request, so expect hits
 // only on the host that compiled them; a hit anywhere else means the same payload was replayed there. FileDeleted rows prove cleanup.
 let payload_hashes = dynamic(["<sha256-1>", "<sha256-2>"]);
-let payload_names  = dynamic(["App_Web_default.aspx.<hash>.<rand>"]);   // file name without .dll, from the compile hunts
+let payload_names  = dynamic(["App_Web_<page>.aspx.<hash>.<rand>"]);   // file name without .dll, from the compile hunts
 union DeviceFileEvents, DeviceImageLoadEvents, DeviceProcessEvents
 | where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
 | where SHA256 in (payload_hashes) or InitiatingProcessSHA256 in (payload_hashes)

@@ -55,9 +55,10 @@ AND procName REGEXP "(?i)\\vbc\.exe$"
 
 // ---- 6. Compiled payload page written to Temporary ASP.NET Files ----
 // Header-only payloads compile but start no process, so hunts 2-4 stay empty while the host was still vulnerable and hit.
+// Matches any compiled page name: other PoC variants and patch checks end in /v.aspx and compile App_Web_v.aspx.*.dll.
 // Group by: hostName, fileName
 eventType = "Win-Sysmon-11-FileCreate"
-AND fileName REGEXP "(?i)Temporary ASP\.NET Files\\.*\\App_Web_default\.aspx\.[0-9a-f]+\.[a-z0-9]+\.dll$"
+AND fileName REGEXP "(?i)Temporary ASP\.NET Files\\.*\\App_Web_[^\\]+\.dll$"
 
 
 // ---- 7. FortiGate IPS detections for NemesIIS ----

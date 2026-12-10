@@ -10,6 +10,7 @@ IIS. Microsoft fixed it in the December 8, 2026 .NET Framework updates.
 | `logscale/nemesiis_hunts_falcon.logscale` | CrowdStrike Falcon (LogScale / Next-Gen SIEM event search) |
 | `fortisiem/nemesiis_hunts_fortisiem.txt` | FortiSIEM (Analytics search or rule filter; needs Sysmon or 4688 command lines for host hunts) |
 | `kql/nemesiis_public_hashes_defender.kql` | Defender XDR: publicly reported hashes, file names and hosts, with sources |
+| `host/find_app_web_compiles.ps1` | On each IIS server (no EDR needed): lists `App_Web_*` pages compiled since 2026-12-08 with hashes, and flags compiled source holding the exploit's quote + line-break characters. Read-only |
 | `patch-check/nemesiis_patch_check.py` | Any machine with Python 3: checks from outside whether a server you own rejects the NemesIIS request (patched) or not. See `patch-check/README.md` |
 | `iocs/` | IP indicators with a suggested action (block or monitor). See `iocs/README.md` |
 
@@ -114,7 +115,9 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
   there (Sentinel hunt 11, Defender hunt 10, Falcon hunt 8).
 - **Check the time zone of portal exports.** Query results exported from the Defender/Sentinel portal use the portal's display
   time zone, not UTC. Confirm it before lining them up with IIS logs, which are always UTC.
-- **Clean up after patching.** Delete the compiled exploit pages in `Temporary ASP.NET Files` and recycle the application pool.
+- **Clean up after patching.** Find the compiled exploit pages first: the compile hunts, or `host/find_app_web_compiles.ps1` on
+  servers without EDR. They can have any page name (`App_Web_default.aspx.*`, `App_Web_v.aspx.*` and others), not just
+  `default.aspx`. Delete them from `Temporary ASP.NET Files` and recycle the application pool.
   While you're in the web roots, remove stray `.bak` copies of scripts.
 
 ## More information

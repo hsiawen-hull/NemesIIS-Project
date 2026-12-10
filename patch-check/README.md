@@ -30,7 +30,7 @@ We validated it on 2026-12-09 against a server known to be patched (200 / 404 / 
 - **Tell your SOC.** The probe matches the NemesIIS WAF/IPS signatures and the compile hunts in this repository. It will alert.
 - **Expect a small change on unpatched servers.** ASP.NET may compile a harmless page from the probe. Delete the `App_Web_*`
   files created at the probe time under `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\Temporary ASP.NET Files\`, then recycle
-  the app pool.
+  the app pool. `host/find_app_web_compiles.ps1` lists them.
 - **Test each name that matters.** A verdict covers the one URL (name, port and address) you tested. Behind a load balancer,
   pin each back end with `--ip`.
 - **The owner-side check is still the proof.** Confirm the December KB is installed and that every `w3wp.exe` started after it.
@@ -52,4 +52,4 @@ certificates are not verified, because the check is about the HTTP answer, not t
 1. Install the December 8, 2026 .NET Framework update for that OS and .NET version, then restart.
 2. Rerun the check. It should now say PATCHED.
 3. Hunt for earlier exploitation, starting 2026-12-08. Run the request→compile and compile-then-shell hunts in `kql/`,
-   `logscale/` and `fortisiem/`.
+   `logscale/` and `fortisiem/`, or `host/find_app_web_compiles.ps1` on the server itself.

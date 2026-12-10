@@ -3,7 +3,7 @@
 // set the time picker to start at 2026-12-08.
 //
 // What exploitation looked like:
-//   1. w3wp.exe compiles the attacker's page. vbc.exe writes App_Web_*.vb + App_Web_default.aspx.<hash>.<rand>.dll under
+//   1. w3wp.exe compiles the attacker's page. vbc.exe writes App_Web_*.vb + App_Web_<page>.aspx.<hash>.<rand>.dll under
 //      Temporary ASP.NET Files. Falcon raised "Script Written Under IIS Tree".
 //   2. Within ~2 seconds, w3wp.exe starts cmd.exe. Falcon raised IISLaunchCmd, Webshell and an OverWatch "Experimental" detection.
 //   3. A scanner-style proof command: cmd /c whoami&echo RCE:&set /a <n>-1
@@ -30,9 +30,10 @@
 // ---- 3. Pages compiled under Temporary ASP.NET Files (every exploit request compiles one) ----
 // Normal after a deploy or app-pool start. Look for compiles at odd hours with no deploy, or bursts that match exploit request
 // times in IIS / WAF logs. The DLL hashes are unique per payload: use them for cleanup, not as cross-host IOCs.
+// Matches any compiled page name: other PoC variants and patch checks end in /v.aspx and compile App_Web_v.aspx.*.dll.
 #event_simpleName=/^(NewScriptWritten|NewExecutableWritten|PeFileWritten)$/ event_platform=Win
 | TargetFileName=/Temporary ASP\.NET Files\\.*\\App_Web_/i
-| TargetFileName=/(\.vb$|App_Web_default\.aspx\.[0-9a-f]+\.[a-z0-9]+\.dll$)/i
+| TargetFileName=/(\.vb$|App_Web_[^\\]+\.dll$)/i
 | bucket(span=1m, field=[ComputerName], function=count(as=compiles))
 | compiles >= 2
 
@@ -64,7 +65,7 @@ DetectName=/IISLaunchCmd|Webshell|Script Written Under IIS Tree/i
 | table([@timestamp, ComputerName, UserName, FileName, CommandLine, ParentBaseFileName], limit=1000)
 
 // ---- 9. Your own payload DLL hashes: where else, and were they cleaned up? ----
-// Fill in the SHA-256s of the compiled App_Web_default.aspx.*.dll files from hunt 3 (per-request builds: expect only the source host).
+// Fill in the SHA-256s of the compiled App_Web_*.dll files from hunt 3 (per-request builds: expect only the source host).
 #event_simpleName=/^(NewExecutableWritten|PeFileWritten|ClassifiedModuleLoad|ImageHash)$/
 | SHA256HashData=/^(<sha256-1>|<sha256-2>)$/i
 | table([@timestamp, ComputerName, #event_simpleName, TargetFileName, ImageFileName, SHA256HashData], limit=1000)
