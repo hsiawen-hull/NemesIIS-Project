@@ -86,7 +86,9 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
   take them off the internet and migrate them.
 - **What they're built from:** the public advisories, the researchers' write-ups and the public proof-of-concept code, read but
   not run. They contain no exploit code.
-- **IP indicators:** this repository does not publish IP indicators. The queries look for behaviour, which outlasts rotating infrastructure.
+- **IP indicators:** `iocs/` lists IPs seen in NemesIIS attacks and related AI-tooling infrastructure, each with a suggested
+  action (block or monitor) and its basis. The infrastructure rotates, so treat the list as a supplement: the queries look
+  for behaviour, which outlasts it.
 
 ## Lessons from a real incident (2026-12-09)
 
