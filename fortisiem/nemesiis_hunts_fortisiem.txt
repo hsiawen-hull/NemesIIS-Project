@@ -39,6 +39,7 @@ AND command REGEXP "(?i)whoami\s*&\s*echo\s+\S*:?\s*&\s*set\s+/a|echo\s+NEMESIIS
 
 
 // ---- 4. machineKey theft after exploitation (survives patching) ----
+// Process hunt only: payloads that read the key inside w3wp.exe (MachineKeySection, s_autogenKeys) start no process. FortiSIEM hunt 9 covers those.
 // Seen on a real host: findstr /s /i machineKey over config folders + reg query ...\ASP.NET\4.0.30319.0\AutoGenKeys.
 // Any hit: rotate the machine keys (validation + decryption) on that server and on any server sharing them.
 eventType IN ("Win-Sysmon-1-Create-Process", "Win-Security-4688")
@@ -69,8 +70,39 @@ AND ( vulnCVEId = "CVE-2026-142748" OR attackName REGEXP "(?i)NemesIIS|ASP\.NET.
 
 // ---- 8. Publicly reported hashes and hosts (TLP:CLEAR, see kql/nemesiis_public_hashes_defender.kql for sources) ----
 // Rapid7 "Wmdrb" (Cobalt Strike stager script); Rapid7/Field Effect payload hosts.
-hashSHA256 = "49802358d111c1e28a9919f50cc3e42f146381ec27bf3135c32035866ff3f377"
-OR hashSHA1 = "184c24db0ae29cc0411c4e69675a94f40c16c224"
+// Plus [IR]: the two .aspx pages and the download host from an incident we worked (see the public hashes file).
+hashSHA256 IN ("49802358d111c1e28a9919f50cc3e42f146381ec27bf3135c32035866ff3f377",
+               "d882b1e40fee6f3bf860a55c2664c23279f6460c6539031fab66c17d2f9165c1",
+               "dba6791f415dade18738c9f5211ee8e3397ed601ddff13b65cd9270fe61200ec")
+OR hashSHA1 IN ("184c24db0ae29cc0411c4e69675a94f40c16c224", "6f3b3d774db0e48392d9e4d190136d1bc7efdbae", "e6cea7fc6f4d70bb48c56a6dfa0ad86932891d0c")
 OR hashMD5 = "46c4c75c8187157b3ba1fdfa649a0ed0"
 
-destIpAddr IN ("38.33.137.165", "149.104.111.71")
+destIpAddr IN ("38.33.137.165", "149.104.111.71", "45.61.129.114")
+
+
+// ---- 9. IIS: what the payload did inside the web server (no process, so the process hunts miss it) ----
+// Seen on two real hosts (2026-12-09/10): payloads read the machine key (MachineKeySection, MachineKey.Encode), connection
+// strings and app settings, wrote, read and deleted files, all inside w3wp.exe. The IIS line is the only record.
+// HTTP 200 = the action ran. Machine key or connection strings with a 200: rotate the machine key and the database passwords.
+// Group by: hostName, srcIpAddr, httpStatusCode
+eventType REGEXP "^IIS-Web-"
+AND ( uriStem REGEXP "(?i)WinSxS|aspnet_webadmin|HttpContext\.Current|Shared.Sub|End.Sub|”|%E2%80%9[CD]" )
+AND ( uriStem REGEXP "(?i)MachineKey|s_autogenKeys|AutoGenKeys|ConnectionStrings|AppSettings|OpenWebConfiguration|File\.(WriteAll|AppendAll|ReadAll|Delete|Copy|Move)|FromBase64String|Directory\.Get(Files|Directories)|Process\.Start|WScript\.Shell"
+   OR uriQuery REGEXP "(?i)MachineKey|s_autogenKeys|AutoGenKeys|ConnectionStrings|AppSettings|OpenWebConfiguration|File\.(WriteAll|AppendAll|ReadAll|Delete|Copy|Move)|FromBase64String|Directory\.Get(Files|Directories)|Process\.Start|WScript\.Shell" )
+
+
+// ---- 10. Exploit tool user agents ----
+// Seen on real hosts (2026-12-09): the public PoC's default agent and two Go tools named after the exploit. Agents are easy to
+// change: no hit proves nothing.
+// Group by: srcIpAddr, hostName, httpUserAgent
+eventType REGEXP "^IIS-Web-"
+AND httpUserAgent REGEXP "(?i)nemesiis"
+
+
+// ---- 11. Web pages written by the IIS worker anywhere on disk (dropped key-dump pages and web shells) ----
+// Seen on a real host (2026-12-09): w3wp.exe wrote two .aspx pages into the application's folder through the exploit.
+// Content-management apps that save pages through the web server show here too: check the names.
+eventType = "Win-Sysmon-11-FileCreate"
+AND procName REGEXP "(?i)w3wp\.exe$"
+AND fileName REGEXP "(?i)\.(aspx|ashx|asmx|asp|cshtml|svc)$"
+AND NOT fileName REGEXP "(?i)Temporary ASP\.NET Files"

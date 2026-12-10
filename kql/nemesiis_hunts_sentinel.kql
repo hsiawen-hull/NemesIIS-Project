@@ -86,6 +86,9 @@ DeviceFileEvents
 | where (FolderPath has @"\Temporary ASP.NET Files\" and FileName endswith ".vb")
      or ((FolderPath has @"\inetpub\" or FolderPath has @"\wwwroot\")
          and FileName has_any (".aspx",".ashx",".asmx",".asp",".config",".dll"))
+     // 2026-12-10: a real dropped page landed in an app folder outside inetpub/wwwroot, so also take any page w3wp writes
+     or (InitiatingProcessFileName =~ "w3wp.exe" and FileName matches regex @"(?i)\.(aspx|ashx|asmx|asp|cshtml)$"
+         and not(FolderPath has @"\Temporary ASP.NET Files\"))
 | project TimeGenerated, DeviceName, ActionType, FolderPath, FileName, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine
 | order by TimeGenerated asc
 
@@ -125,6 +128,7 @@ Syslog
 | order by Hits desc
 
 // ---- 11. machineKey theft after exploitation (survives patching) ----
+// Process hunt only: payloads that read the key inside w3wp.exe (MachineKeySection, s_autogenKeys) start no process. Sentinel hunt 15 covers those.
 // Seen on a real host (2026-12-09): after the proof command, a scripted stage ran recon (whoami, hostname, ipconfig, systeminfo)
 // and then "findstr /s /i machineKey" over config folders plus "reg query HKLM\SOFTWARE\Microsoft\ASP.NET\4.0.30319.0\AutoGenKeys",
 // redirecting the output to a file it could fetch. A stolen machine key lets the attacker forge ViewState and run code again
@@ -192,3 +196,60 @@ union DeviceFileEvents, DeviceImageLoadEvents, DeviceProcessEvents
      or (FolderPath has @"\Temporary ASP.NET Files\" and FileName has_any (payload_names))
 | project TimeGenerated, DeviceName, ActionType, FolderPath, FileName, SHA256, InitiatingProcessFileName
 | order by TimeGenerated asc
+
+// ---- 15. IIS: what the payload did inside the web server (no process, so EDR process hunts miss it) ----
+// Seen on two real hosts (2026-12-09/10): payloads read the machine key (MachineKeySection, MachineKey.Encode), the
+// connection strings and app settings, wrote and deleted files (File.WriteAllBytes with the content in a request header),
+// read files back and listed folders - all inside w3wp.exe, with no child process. The IIS log line is the only record.
+// RanCode = HTTP 200: the action ran. Any KeysOrConfig row with RanCode: rotate the machine key and the database passwords.
+W3CIISLog
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| extend row = tostring(pack_all())
+| where row has_any ("Shared+Sub", "Shared Sub", "#If+P", "#Const+P", "End+Sub", "HttpContext.Current", "WinSxS", "aspnet_webadmin")
+     or csUriStem matches regex @'["\x{201C}\x{201D}\x{FF02}]\s*,\s*(\d+|&[HhOo][0-9A-Fa-f]+)\s*\)'
+| extend
+    KeysOrConfig = row matches regex @'(?i)MachineKey|s_autogenKeys|AutoGenKeys|ConnectionStrings|AppSettings|OpenWebConfiguration',
+    FileWrite    = row matches regex @'(?i)File\.(WriteAll|AppendAll|Copy|Move)|FromBase64String',
+    FileRead     = row matches regex @'(?i)File\.ReadAll|Directory\.Get(Files|Directories)|GetTempPath',
+    FileDelete   = row matches regex @'(?i)File\.Delete',
+    RunsProcess  = row matches regex @'(?i)Process\.Start|WScript\.Shell',
+    InputInHeader = row matches regex @'(?i)Request\.Headers'      // the real input (file content, path) sits in a header IIS does not log
+| where KeysOrConfig or FileWrite or FileRead or FileDelete or RunsProcess
+| extend RanCode = scStatus == 200
+| project TimeGenerated, Computer, sSiteName, cIP, csUserAgent, scStatus, RanCode, KeysOrConfig, FileWrite, FileRead, FileDelete,
+          RunsProcess, InputInHeader, csUriStem, csUriQuery
+| order by TimeGenerated asc
+
+// ---- 16. IIS: a file-writing payload, then a request for a page nobody asked for before (dropped web shell) ----
+// Seen on a real host (2026-12-09): File.WriteAllBytes through the exploit, then GET /k_506c.aspx two seconds later
+// (a machine-key dump page, HTTP 200). A second page written six seconds later was a web shell that only answers POSTs.
+// Behind a load balancer every request has the same client IP, so this matches on server and site, not client.
+// Set the baseline start as far back as your retention allows: a page first seen after a write is the signal.
+let baseline_start = datetime(2026-11-08T00:00:00Z);
+let writes = W3CIISLog
+| where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+| extend row = tostring(pack_all())
+| where row matches regex @'(?i)File\.(WriteAll|AppendAll|Copy|Move)'
+     and (row has_any ("HttpContext.Current", "WinSxS", "aspnet_webadmin", "Shared+Sub", "End+Sub"))
+| project WriteTime=TimeGenerated, Computer, sSiteName, WriteStatus=scStatus;
+let firstseen = W3CIISLog
+| where TimeGenerated >= baseline_start
+| where csUriStem matches regex @'(?i)\.(aspx|ashx|asmx|asp)$'
+| summarize FirstSeen=min(TimeGenerated), Hits=count(), Methods=make_set(csMethod), Statuses=make_set(scStatus) by Computer, sSiteName, csUriStem;
+writes
+| join kind=inner firstseen on Computer, sSiteName
+| where FirstSeen between (WriteTime .. WriteTime + 30m)
+| project WriteTime, FirstSeen, Computer, sSiteName, NewPage=csUriStem, Hits, Methods, Statuses, WriteStatus
+| order by FirstSeen asc
+
+// ---- 17. Exploit tool user agents ----
+// Seen on real hosts (2026-12-09): the public PoC's default agent and two Go tools named after the exploit. Attackers can
+// change the agent, so an empty result proves nothing; a hit is worth a look at everything else that client sent.
+union
+  (W3CIISLog | where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+   | project TimeGenerated, Source="IIS", Host=Computer, ClientIP=cIP, UserAgent=csUserAgent, Status=tostring(scStatus)),
+  (CommonSecurityLog | where TimeGenerated >= datetime(2026-12-08T00:00:00Z)
+   | project TimeGenerated, Source=DeviceProduct, Host=DestinationHostName, ClientIP=SourceIP, UserAgent=RequestClientApplication, Status=DeviceAction)
+| where UserAgent has_any ("nemesiis-cve-2026-142748-poc", "NemesIIS-Killworld-Go", "NemesIIS-Key-Go") or UserAgent matches regex @"(?i)nemesiis"
+| summarize First=min(TimeGenerated), Last=max(TimeGenerated), Requests=count(), Statuses=make_set(Status, 10) by Source, Host, ClientIP, UserAgent
+| order by First asc

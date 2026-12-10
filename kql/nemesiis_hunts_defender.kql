@@ -88,6 +88,7 @@ DeviceProcessEvents
 | project Timestamp, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName
 
 // ---- 10. machineKey theft after exploitation (survives patching) ----
+// Process hunt only: payloads that read the key inside w3wp.exe (MachineKeySection, s_autogenKeys) start no process. Sentinel hunt 15 / FortiSIEM hunt 9 covers those.
 // Seen on a real host (2026-12-09): after the proof command, a scripted stage ran recon (whoami, hostname, ipconfig, systeminfo)
 // and then "findstr /s /i machineKey" over config folders plus "reg query HKLM\SOFTWARE\Microsoft\ASP.NET\4.0.30319.0\AutoGenKeys",
 // redirecting the output to a file it could fetch. A stolen machine key lets the attacker forge ViewState and run code again
@@ -133,3 +134,30 @@ union DeviceFileEvents, DeviceImageLoadEvents, DeviceProcessEvents
      or (FolderPath has @"\Temporary ASP.NET Files\" and FileName has_any (payload_names))
 | project Timestamp, DeviceName, ActionType, FolderPath, FileName, SHA256, InitiatingProcessFileName
 | order by Timestamp asc
+
+// ---- 13. Web pages written by the IIS worker anywhere on disk (dropped key-dump pages and web shells) ----
+// Seen on a real host (2026-12-09): through the exploit, w3wp.exe wrote two C# .aspx pages into the application's own folder
+// (not under inetpub): a machine-key dump page and an in-memory web shell. Payloads do this with File.WriteAllBytes, so no
+// process starts. Content-management apps that save pages through the web server will show here too: check the names.
+DeviceFileEvents
+| where Timestamp >= datetime(2026-12-08T00:00:00Z)
+| where ActionType in ("FileCreated", "FileModified", "FileRenamed")
+| where InitiatingProcessFileName =~ "w3wp.exe"
+| where FileName matches regex @"(?i)\.(aspx|ashx|asmx|asp|cshtml|svc)$"
+| where not(FolderPath has @"\Temporary ASP.NET Files\")
+| project Timestamp, DeviceName, ActionType, FolderPath, FileName, SHA256, InitiatingProcessAccountName, DeviceId
+| order by Timestamp asc
+
+// ---- 14. .NET code loaded into the IIS worker straight from memory (how a Behinder-style web shell runs commands) ----
+// The web shell found on a real host (2026-12-09) decrypts each POST body and loads it with Assembly.Load(byte[]): nothing
+// is written to disk. Defender reports such loads as ClrUnbackedModuleLoaded where the tenant collects it. Some apps
+// (serializers, script engines) load in-memory modules legitimately: baseline per server, then look for new module names.
+// Not yet confirmed against a real hit.
+DeviceEvents
+| where Timestamp >= datetime(2026-12-08T00:00:00Z)
+| where ActionType == "ClrUnbackedModuleLoaded"
+| where InitiatingProcessFileName =~ "w3wp.exe"
+| extend af = parse_json(AdditionalFields)
+| summarize First=min(Timestamp), Last=max(Timestamp), Loads=count(), Samples=make_set(tostring(af), 5)
+    by DeviceName, InitiatingProcessAccountName
+| order by First asc

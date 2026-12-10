@@ -1,4 +1,5 @@
-// NemesIIS (CVE-2026-142748): publicly reported file hashes and file IOCs. TLP:CLEAR - every value below is from a public report.
+// NemesIIS (CVE-2026-142748): file hashes and file IOCs. TLP:CLEAR - every value below is public: from a public report, or [IR] from
+// an incident we worked and publish here.
 // Defender XDR Advanced Hunting (for Sentinel, replace Timestamp with TimeGenerated). Checked 2026-12-09.
 //
 // Sources:
@@ -10,20 +11,30 @@
 //        https://www.huntress.com/blog/nemesiis-exploitation-iis-aspnet
 //   [FE] Field Effect: zz_probe.txt written and deleted under C:\inetpub\wwwroot; payload from hxxp://149.104.111[.]71/x
 //        https://fieldeffect.com/blog/mass-exploitation-nemesiis-cve-2026-142748
+//   [IR] Incident response, 2026-12-09/10 (published by us, victim not named):
+//        - k_506c.aspx, 1,668 bytes, C#: reads ASP.NET's auto-generated machine keys (HttpRuntime.s_autogenKeys) and prints
+//          them. Written into the app folder through the exploit, requested once, then deleted.
+//        - <6 chars>.aspx (stem 8q57oh), 2,210 bytes, C#: Behinder-style web shell. AES-128-ECB key 7b8eeb584132631e, use it
+//          to decrypt captured POST bodies. Loads each POST as a .NET assembly in memory.
+//        - 45.61.129.114: an exploited server tried HTTP to it right after attacker commands (blocked by the web filter).
 //
 // Few public hashes exist: most reporting describes command-line and request patterns, and payload pages are compiled
 // per request (unique hashes). Pair this with the behaviour hunts in nemesiis_hunts_defender.kql.
 
 let sha256s = dynamic([
-  "49802358d111c1e28a9919f50cc3e42f146381ec27bf3135c32035866ff3f377"  // [R7] Wmdrb
+  "49802358d111c1e28a9919f50cc3e42f146381ec27bf3135c32035866ff3f377", // [R7] Wmdrb
+  "d882b1e40fee6f3bf860a55c2664c23279f6460c6539031fab66c17d2f9165c1", // [IR] k_506c.aspx machine-key dump page
+  "dba6791f415dade18738c9f5211ee8e3397ed601ddff13b65cd9270fe61200ec"  // [IR] 8q57oh .aspx web shell
 ]);
 let sha1s = dynamic([
-  "184c24db0ae29cc0411c4e69675a94f40c16c224"                          // [R7] Wmdrb
+  "184c24db0ae29cc0411c4e69675a94f40c16c224",                         // [R7] Wmdrb
+  "6f3b3d774db0e48392d9e4d190136d1bc7efdbae",                         // [IR] k_506c.aspx
+  "e6cea7fc6f4d70bb48c56a6dfa0ad86932891d0c"                          // [IR] 8q57oh .aspx
 ]);
 let md5s = dynamic([
   "46c4c75c8187157b3ba1fdfa649a0ed0"                                  // [R7] Wmdrb
 ]);
-let c2 = dynamic(["38.33.137.165", "149.104.111.71"]);               // [R7] Wmdrb host / beacon, [FE] payload host
+let c2 = dynamic(["38.33.137.165", "149.104.111.71", "45.61.129.114"]); // [R7] Wmdrb host / beacon, [FE] payload host, [IR] download host
 // ---- 1. Hash matches on disk, in process images and loaded modules ----
 union withsource=Table DeviceFileEvents, DeviceProcessEvents,
   DeviceImageLoadEvents, DeviceEvents
@@ -37,17 +48,18 @@ union withsource=Table DeviceFileEvents, DeviceProcessEvents,
   InitiatingProcessCommandLine
 | order by Timestamp asc
 
-// ---- 2. Public file-name IOCs ([HU] [FE]) ----
+// ---- 2. File-name IOCs ([HU] [FE] [IR]) ----
 DeviceFileEvents
 | where Timestamp >= datetime(2026-12-08T00:00:00Z)
 | where (FolderPath has @"\Windows\Temp\"
          and FileName matches regex @"(?i)^o_[a-z0-9]{6}\.txt$")
      or (FolderPath has @"\inetpub\wwwroot" and FileName =~ "zz_probe.txt")
+     or FileName =~ "k_506c.aspx" or FileName matches regex @"(?i)^8q57oh\.as[hp]x$"                   // [IR]
 | project Timestamp, DeviceName, ActionType, FolderPath, FileName,
   SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine
 | order by Timestamp asc
 
-// ---- 3. Connections to the payload / Cobalt Strike hosts ([R7] [FE]) ----
+// ---- 3. Connections to the payload / Cobalt Strike / download hosts ([R7] [FE] [IR]) ----
 DeviceNetworkEvents
 | where Timestamp >= datetime(2026-12-08T00:00:00Z)
 | where RemoteIP in (c2)

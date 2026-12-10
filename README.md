@@ -10,11 +10,15 @@ IIS. Microsoft fixed it in the December 8, 2026 .NET Framework updates.
 | `logscale/nemesiis_hunts_falcon.logscale` | CrowdStrike Falcon (LogScale / Next-Gen SIEM event search) |
 | `fortisiem/nemesiis_hunts_fortisiem.txt` | FortiSIEM (Analytics search or rule filter; needs Sysmon or 4688 command lines for host hunts) |
 | `kql/nemesiis_public_hashes_defender.kql` | Defender XDR: publicly reported hashes, file names and hosts, with sources |
-| `host/find_app_web_compiles.ps1` | On each IIS server (no EDR needed): lists `App_Web_*` pages compiled since 2026-12-08 with hashes, and flags compiled source holding the exploit's quote + line-break characters. Read-only. **Not yet tested on a live Windows host: try it on one server first and report problems as an issue** |
+| `host/` | **PowerShell scripts you run on the IIS server itself**, not in a security tool. For servers without EDR, or to double-check it. Read-only. `find_app_web_compiles.ps1`: did the exploit make ASP.NET compile attacker code? `find_followon_pages.ps1`: did the attacker leave a key-dump page or web shell behind? How to run them and what to do with the results: `host/README.md`. **Not yet tested on a live Windows host: try one server first** |
+| `yara/nemesiis_followon_pages.yar` | YARA: the machine-key dump page and Behinder-style web shell found on exploited servers, plus that shell's key. Scan web roots and app folders |
 | `patch-check/nemesiis_patch_check.py` | Any machine with Python 3: checks from outside whether a server you own is patched (it rejects the NemesIIS request, or its error page shows a fixed build). It can confirm a patch, not prove its absence. See `patch-check/README.md` |
 | `iocs/` | IP indicators with a suggested action (block or monitor). See `iocs/README.md` |
 
 Each query in a file runs on its own.
+
+**Updated 2026-12-10 from two more exploited hosts:** attackers stole the machine key and planted web shells without starting
+a single process, so the EDR process hunts stayed empty. See "Lessons from two more incidents (2026-12-10)" and the new hunts listed under each tool.
 
 **Updated 2026-12-09 from a real exploited host.** On that host, exploitation looked like this:
 1. `w3wp.exe` compiled the attacker's page: `vbc.exe` wrote `App_Web_*.vb` and an `App_Web_default.aspx.*.dll` under
@@ -54,6 +58,18 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
   - `vbc.exe`/`csc.exe` compiling the WinSxS page;
   - ASP.NET event 1309 ("leading .."), from the Application log;
   - files written to `Temporary ASP.NET Files` or web roots.
+
+### Added 2026-12-10: what the attacker did inside the web server
+- **Sentinel 15 / FortiSIEM 9 (IIS logs):** exploit requests whose payload reads the machine key, connection strings or app
+  settings, or writes, reads or deletes files. None of this starts a process; the IIS log line is the only record.
+- **Sentinel 16 (IIS logs):** a file-writing payload followed by requests for a page the site never served before (a dropped
+  key-dump page or web shell).
+- **Sentinel 17 / FortiSIEM 10:** the exploit tools' user agents.
+- **Defender 13 / Falcon 10 / FortiSIEM 11:** web pages written by `w3wp.exe` in any folder, not just under `inetpub`.
+- **Defender 14:** .NET code loaded into `w3wp.exe` from memory (how the web shell runs commands). Not yet confirmed on a real hit.
+- **Hashes:** the two dropped pages and a download host, in the public hashes file (`[IR]`), FortiSIEM 8 and Falcon 11.
+- **Host and YARA:** `host/find_followon_pages.ps1` and `yara/nemesiis_followon_pages.yar` find the dropped pages on disk.
+- Hunts 11 (Sentinel), 10 (Defender), 8 (Falcon) and 4 (FortiSIEM) find key theft only when the attacker starts a process.
 
 ### Defender XDR and Sentinel (added 2026-12-09)
 - **Compile-then-shell:** a page compiled in `Temporary ASP.NET Files`, then `w3wp.exe` starting a process within 30 seconds.
@@ -119,6 +135,28 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
   servers without EDR. They can have any page name (`App_Web_default.aspx.*`, `App_Web_v.aspx.*` and others), not just
   `default.aspx`. Delete them from `Temporary ASP.NET Files` and recycle the application pool.
   While you're in the web roots, remove stray `.bak` copies of scripts.
+
+## Lessons from two more incidents (2026-12-10)
+
+- **Key theft can leave no process behind.** On one host the payload called `MachineKey.Encode` and read the connection
+  strings. On another it wrote a page that reads ASP.NET's auto-generated keys straight from memory
+  (`HttpRuntime.s_autogenKeys`) and prints them. Neither started a process, so the process-based key-theft hunts stayed
+  empty. Use the IIS hunts (Sentinel 15, FortiSIEM 9).
+- **Rotate keys in the right place.** If the site uses auto-generated keys, the stolen keys are stored per application-pool
+  identity in the registry (`AutoGenKeyV4` under that identity's profile, or `HKLM\SOFTWARE\Microsoft\ASP.NET\4.0.30319.0\AutoGenKeys\<SID>`).
+  Editing web.config alone does not change them. Simplest: set new explicit `validationKey`/`decryptionKey` values in
+  web.config, recycle the pool, and expect existing logins to end. If web.config already had explicit keys, rotate those:
+  the attacker may have read web.config too.
+- **Rotate database passwords if connection strings were read.** A 200 on a payload that reads `ConnectionStrings` means the
+  attacker has the password.
+- **Patching does not remove a web shell.** One server got a Behinder-style shell: a blank page on GET that runs any
+  AES-encrypted .NET program POSTed to it, in memory. Delete the page, then **recycle the application pool**: code already
+  loaded stays in memory until then. Captured POST bodies can be decrypted with the key in the YARA file.
+- **Dropped pages land in the application's own folder,** wherever that is, not only under `inetpub`. Search every site
+  folder (`host/find_followon_pages.ps1` reads them from IIS's configuration).
+- **IIS does not log what was uploaded.** The attacker put the file path and content in request headers, which default IIS
+  logging leaves out. The upload showed only as a large request size (`cs-bytes`), and that field is off by default too. Turn
+  on `cs-bytes` and `sc-bytes` in IIS logging: they show uploads and how much each request returned.
 
 ## More information
 

@@ -58,6 +58,7 @@ DetectName=/IISLaunchCmd|Webshell|Script Written Under IIS Tree/i
 | groupBy([ComputerName, DetectName], function=[count(as=hits), min(@timestamp, as=first), max(@timestamp, as=last)])
 
 // ---- 8. machineKey theft after exploitation (survives patching) ----
+// Process hunt only: payloads that read the key inside w3wp.exe (MachineKeySection, s_autogenKeys) start no process. Sentinel hunt 15 / FortiSIEM hunt 9 covers those.
 // Seen on a real host: findstr /s /i machineKey over config folders and reg query ...\ASP.NET\4.0.30319.0\AutoGenKeys, run by a
 // shell under w3wp. A stolen key allows forged-ViewState code execution after patching: rotate the machine keys on any hit.
 #event_simpleName=ProcessRollup2 event_platform=Win
@@ -69,3 +70,20 @@ DetectName=/IISLaunchCmd|Webshell|Script Written Under IIS Tree/i
 #event_simpleName=/^(NewExecutableWritten|PeFileWritten|ClassifiedModuleLoad|ImageHash)$/
 | SHA256HashData=/^(<sha256-1>|<sha256-2>)$/i
 | table([@timestamp, ComputerName, #event_simpleName, TargetFileName, ImageFileName, SHA256HashData], limit=1000)
+
+// ---- 10. Web pages written by the IIS worker anywhere on disk (dropped key-dump pages and web shells) ----
+// Seen on a real host (2026-12-09): w3wp.exe wrote two C# .aspx pages into the application's own folder (not under inetpub)
+// through the exploit, with no process started. Hunt 5 only looks under inetpub/wwwroot. Content-management apps that save
+// pages through the web server show here too: check the names.
+#event_simpleName=/^(NewScriptWritten|WebScriptFileWritten)$/ event_platform=Win
+| ContextImageFileName=/\\w3wp\.exe$/i
+| TargetFileName=/\.(aspx|ashx|asmx|asp|cshtml|svc)$/i
+| TargetFileName!=/Temporary ASP\.NET Files/i
+| table([@timestamp, ComputerName, TargetFileName, SHA256HashData, ContextImageFileName], limit=1000)
+
+// ---- 11. Hashes and download host from an incident we worked (see kql/nemesiis_public_hashes_defender.kql, [IR]) ----
+// d882b1e4...: k_506c.aspx machine-key dump page. dba6791f...: Behinder-style web shell page. 45.61.129.114: download host.
+#event_simpleName=/^(NewScriptWritten|WebScriptFileWritten|NewExecutableWritten|PeFileWritten|NetworkConnectIP4)$/
+| SHA256HashData=/^(d882b1e40fee6f3bf860a55c2664c23279f6460c6539031fab66c17d2f9165c1|dba6791f415dade18738c9f5211ee8e3397ed601ddff13b65cd9270fe61200ec)$/i
+  or RemoteAddressIP4="45.61.129.114"
+| table([@timestamp, ComputerName, #event_simpleName, TargetFileName, SHA256HashData, RemoteAddressIP4, ContextBaseFileName], limit=1000)
