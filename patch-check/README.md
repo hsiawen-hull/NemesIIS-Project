@@ -1,10 +1,13 @@
 # Checking a server's NemesIIS patch status from outside
 
 Version banners can't tell you whether the December 2026 .NET Framework fix is active. IIS 10.0 with ASP.NET looks the
-same before and after. The fix does change one visible thing: **it rejects the NemesIIS request shape with HTTP 400**
-before ASP.NET sees it. An unpatched server lets the request through, and ASP.NET answers with its own error page.
+same before and after. On sites that use the legacy path handling the exploit needs, the fix changes one visible thing:
+**the server rejects the NemesIIS request shape with HTTP 400.** Where ASP.NET shows its detailed error page, the page's
+footer also names the running `System.Web` build, which can be compared with the fixed builds.
 
-`nemesiis_patch_check.py` uses that difference. **Only run it against servers you own or are authorized to test.**
+`nemesiis_patch_check.py` uses those two signals. **It can confirm that a server is patched. It cannot prove that a
+server is unpatched:** a patched server answers ASP.NET's ordinary 404 too when the site doesn't use that path handling.
+For everything else, check on the host. **Only run it against servers you own or are authorized to test.**
 
 ## What it sends (three GETs per server)
 
@@ -19,8 +22,15 @@ before ASP.NET sees it. An unpatched server lets the request through, and ASP.NE
 | Verdict | What you see | Meaning |
 |---|---|---|
 | **PATCHED** | Probe: `400` with IIS's own short `Bad Request` body (11–50 bytes seen; the `Server` header may be customised). Control: not 400 | The fix is installed **and** active |
-| **NOT PATCHED or not restarted** | Probe: ASP.NET's `Server Error in '/' Application` 404, echoing the curly quote | The update is missing, or it's installed but IIS / the app pool hasn't restarted since. Both are exploitable |
-| **INCONCLUSIVE** | Control also 400, a 400 that isn't IIS's short one, a 502/503/504, any other answer without the ASP.NET error page, or no answer | A WAF, proxy or load balancer is in the way. Check from inside or on the host |
+| **PATCHED** (from the build) | An ASP.NET error page whose footer shows `ASP.NET Version:` at or above the fixed build for its line | The running worker has loaded the fixed `System.Web` |
+| **NOT PATCHED** | An ASP.NET error page whose footer shows a build **below** the fixed one: 4.7.x below 4.7.4152, 4.8 below 4.8.4813, 4.8.1 below 4.8.9366 (4.8.10011 on Windows 11 26H2) | The running worker has the old code: update missing, or installed but not restarted |
+| **INDETERMINATE** | Anything else that reached the server, **including ASP.NET's own 404** (`Server Error in '/' Application`) with no version in it | Not proof either way. Check `System.Web.dll` on the host |
+| **INCONCLUSIVE** | Control also 400, a 400 that isn't IIS's short one, a 502/503/504, or no answer | A WAF, proxy or load balancer is in the way. Check from inside or on the host |
+
+**Why a 404 proves nothing.** On 2026-12-10 a server answered our probe with ASP.NET's 404, and the same page's footer
+showed `ASP.NET Version:4.8.4813.0`, the fixed build for .NET 4.8. A first version of this tool called that NOT
+PATCHED. The fixed-build table comes from public write-ups of Microsoft's file lists; .NET 3.5 (`2.0.50727.x`) fixed
+builds differ by OS, so the script doesn't judge them. Check MSRC for your OS.
 
 Some INCONCLUSIVE patterns are worth telling apart:
 
@@ -34,8 +44,9 @@ Some INCONCLUSIVE patterns are worth telling apart:
 Results can change while you test: a server that is being patched may return 404, then 400 a few minutes later.
 Record the time of each check.
 
-We validated it on 2026-12-09 against a server known to be patched (200 / 404 / **400**) and against unpatched servers
-(200 / 404 / **404**, ASP.NET error page).
+We validated the 400 on 2026-12-09 against a server known to be patched (200 / 404 / **400**). A public PoC's lab
+reports the same 11-byte `Bad Request` from build 4.8.4813.0. We have no lab confirmation that unpatched servers always
+answer 404, and one patched server did, so the 404 is reported as INDETERMINATE.
 
 ## Before you run it
 
@@ -45,8 +56,9 @@ We validated it on 2026-12-09 against a server known to be patched (200 / 404 / 
   the app pool. `host/find_app_web_compiles.ps1` lists them.
 - **Test each name that matters.** A verdict covers the one URL (name, port and address) you tested. Behind a load balancer,
   pin each back end with `--ip`.
-- **The owner-side check is still the proof.** Confirm the December KB is installed and that every `w3wp.exe` started after it.
-  A patched server that hasn't restarted is still vulnerable.
+- **The owner-side check is the proof.** Confirm every `System.Web.dll` is at or above the fixed build (Framework and
+  Framework64, v2.0.50727 and v4.0.30319 folders) and that every `w3wp.exe` started after the update. A patched server
+  that hasn't restarted is still vulnerable.
 
 ## Usage
 
@@ -59,16 +71,19 @@ python3 nemesiis_patch_check.py --file targets.txt --out results.csv            
 Python 3.8+, standard library only. It runs on Windows too. The default gap between requests is 5 s (`--delay`). TLS
 certificates are not verified, because the check is about the HTTP answer, not the certificate.
 
-## If a server comes back NOT PATCHED
+## If a server comes back NOT PATCHED or INDETERMINATE
 
-1. Install the December 8, 2026 .NET Framework update for that OS and .NET version, then restart.
-2. Rerun the check. It should now say PATCHED.
+1. On the host, compare `System.Web.dll` with the fixed build. If it's older, install the December 8, 2026 .NET
+   Framework update for that OS and .NET version, then restart.
+2. Rerun the check. A server that answered 400 or showed its build should now say PATCHED. One that answers an ordinary
+   404 will stay INDETERMINATE: rely on the host check.
 3. Hunt for earlier exploitation, starting 2026-12-08. Run the request→compile and compile-then-shell hunts in `kql/`,
    `logscale/` and `fortisiem/`, or `host/find_app_web_compiles.ps1` on the server itself.
 
-## If the owner says it's patched but the check says NOT PATCHED
+## If the owner says it's patched but the check disagrees
 
-Don't assume either side is wrong. These questions settle it:
+An INDETERMINATE result doesn't disagree: a patched server can give it. For a NOT PATCHED result (an old build in the
+error page), these questions settle it:
 
 1. **Did the probe compile a page?** Look for an `App_Web_*` file created at the probe's time (to the second) on that
    server (`host/find_app_web_compiles.ps1 -Since <probe date>`). A compile at that moment means the request reached
@@ -78,5 +93,5 @@ Don't assume either side is wrong. These questions settle it:
 3. **Is it the same server?** Behind a load balancer, the probe may have landed on a different back end from the one
    that was patched. Pin each back end with `--ip`.
 
-If none of those explains it (KB installed, workers restarted, no compile at the probe time), please open an issue:
-it would mean the 404 isn't a reliable signal on that configuration.
+If none of those explains it (fixed build on disk, workers restarted, no compile at the probe time), please open an
+issue.
