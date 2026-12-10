@@ -17,6 +17,9 @@
   an exploit request (curly quote in the URL) followed within seconds by a compile means the server was vulnerable,
   whatever status code IIS logged.
 
+  STATUS: reviewed but not yet run on a live Windows/IIS host. Run it on one server first and check the CSV
+  before rolling it out. Please report problems as an issue.
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\find_app_web_compiles.ps1
   powershell -ExecutionPolicy Bypass -File .\find_app_web_compiles.ps1 -Since 2026-12-08 -OutCsv C:\temp\app_web.csv

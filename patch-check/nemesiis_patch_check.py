@@ -66,12 +66,17 @@ def verdict(res):
         return "INCONCLUSIVE (no response to probe)"
     if c == 400:
         return "INCONCLUSIVE (control also 400: a WAF/proxy rejects the characters)"
+    body = res["probe"][2]
     if p == 400:
-        return "PATCHED"
+        # IIS's own rejection is a short "Bad Request" (11-50 bytes seen). A larger page is a WAF/load-balancer block.
+        if len(body) <= 512 and b"Bad Request" in body:
+            return "PATCHED"
+        return f"INCONCLUSIVE (probe 400 but not IIS's short 'Bad Request': likely a WAF/load-balancer block page)"
     if p in (502, 503, 504):
         return f"INCONCLUSIVE (probe {p}: gateway/back end not reached)"
-    asp = b"Server Error in" in res["probe"][2]
-    return f"NOT PATCHED or not restarted (probe {p}{', ASP.NET error page' if asp else ''})"
+    if b"Server Error in" in body:
+        return f"NOT PATCHED or not restarted (probe {p}, ASP.NET error page)"
+    return f"INCONCLUSIVE (probe {p}, no ASP.NET error page: the request may not have reached ASP.NET)"
 
 
 def main():

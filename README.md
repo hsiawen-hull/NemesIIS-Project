@@ -10,7 +10,7 @@ IIS. Microsoft fixed it in the December 8, 2026 .NET Framework updates.
 | `logscale/nemesiis_hunts_falcon.logscale` | CrowdStrike Falcon (LogScale / Next-Gen SIEM event search) |
 | `fortisiem/nemesiis_hunts_fortisiem.txt` | FortiSIEM (Analytics search or rule filter; needs Sysmon or 4688 command lines for host hunts) |
 | `kql/nemesiis_public_hashes_defender.kql` | Defender XDR: publicly reported hashes, file names and hosts, with sources |
-| `host/find_app_web_compiles.ps1` | On each IIS server (no EDR needed): lists `App_Web_*` pages compiled since 2026-12-08 with hashes, and flags compiled source holding the exploit's quote + line-break characters. Read-only |
+| `host/find_app_web_compiles.ps1` | On each IIS server (no EDR needed): lists `App_Web_*` pages compiled since 2026-12-08 with hashes, and flags compiled source holding the exploit's quote + line-break characters. Read-only. **Not yet tested on a live Windows host: try it on one server first and report problems as an issue** |
 | `patch-check/nemesiis_patch_check.py` | Any machine with Python 3: checks from outside whether a server you own rejects the NemesIIS request (patched) or not. See `patch-check/README.md` |
 | `iocs/` | IP indicators with a suggested action (block or monitor). See `iocs/README.md` |
 
