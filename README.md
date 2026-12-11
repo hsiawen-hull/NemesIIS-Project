@@ -1,11 +1,12 @@
-# NemesIIS (CVE-2026-142748) hunting queries
+# NemesIIS (CVE-2026-142748) hunting queries and checks
 
-KQL hunts for CVE-2026-142748 ("NemesIIS"), the unauthenticated remote code execution flaw in ASP.NET on .NET Framework under
+Hunting queries (Sentinel, Defender XDR, CrowdStrike Falcon, FortiSIEM), on-server scripts, YARA rules, IP indicators
+and an external patch check for CVE-2026-142748 ("NemesIIS"), the unauthenticated remote code execution flaw in ASP.NET on .NET Framework under
 IIS. Microsoft fixed it in the December 8, 2026 .NET Framework updates.
 
 | File | Where to run it |
 |---|---|
-| `kql/nemesiis_hunts_sentinel.kql` | Microsoft Sentinel / Log Analytics |
+| `kql/nemesiis_hunts_sentinel.kql` | Microsoft Sentinel / Log Analytics. Which data each hunt needs, and what a hit means: `kql/README.md` |
 | `kql/nemesiis_hunts_defender.kql` | Microsoft Defender XDR Advanced Hunting |
 | `logscale/nemesiis_hunts_falcon.logscale` | CrowdStrike Falcon (LogScale / Next-Gen SIEM event search). How to run, and what a hit means: `logscale/README.md` |
 | `fortisiem/nemesiis_hunts_fortisiem.txt` | FortiSIEM (Analytics search or rule filter; needs Sysmon or 4688 command lines for host hunts). Log sources, syntax notes and what a hit means: `fortisiem/README.md` |
@@ -16,6 +17,19 @@ IIS. Microsoft fixed it in the December 8, 2026 .NET Framework updates.
 | `iocs/` | IP indicators with a suggested action (block or monitor). See `iocs/README.md` |
 
 Each query in a file runs on its own.
+
+Every folder has its own README: what's in it, what you need to run it, and what a hit means.
+
+## Where to start
+
+| Your situation | Start with |
+|---|---|
+| Is my server patched? | Check `System.Web.dll` on the host. From outside: `patch-check/` |
+| Was my server attacked? | IIS logs in Sentinel: `kql/` Sentinel hunts 1 and 13. Otherwise the request hunts in `fortisiem/` |
+| Did the attack succeed? | The process and compile hunts in `kql/` (Defender), `logscale/` (Falcon) or `fortisiem/` |
+| No EDR or SIEM on the server | `host/` scripts, then `yara/` on the web folders |
+| Did the attacker leave something behind or steal keys? | `yara/`, `host/find_followon_pages.ps1`, Sentinel hunt 15 |
+| Block known attacker infrastructure | `iocs/` |
 
 **Updated 2026-12-10 from two more exploited hosts:** attackers stole the machine key and planted web shells without starting
 a single process, so the EDR process hunts stayed empty. See "Lessons from two more incidents (2026-12-10)" and the new hunts listed under each tool.

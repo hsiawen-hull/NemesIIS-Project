@@ -19,6 +19,18 @@ observed attack traffic plus passive internet-scan data (Censys). Nothing was se
 | `ai_agent_farm` | 157 | monitor | Cloned VMs sharing one SSH host key, running Hermes Agent plus a login-gated service named "Cairn". Purpose unknown |
 | `ai_security_console` | 1 | monitor | A single self-hosted "ARGUS" AppSec console behind a login |
 
+## How to use them
+
+- **Block:** load `blocklist_ip.txt` (one IP per line) into your firewall as an external list. Palo Alto: an External
+  Dynamic List of type IP. FortiGate: an External Connector threat feed of type IP address. Then reference it in a deny
+  rule, inbound and outbound.
+- **Monitor:** load `monitor_ip.txt` the same way, but use it in an allow-and-log rule or a SIEM alert, not a deny rule.
+- **Look back:** search your firewall, proxy and IIS logs from 2026-12-08 for any of these IPs. In Sentinel, upload
+  `nemesiis_related_ip_iocs.csv` as a watchlist and join it to `CommonSecurityLog` or `W3CIISLog`. Inbound hits from an
+  attack source tell you which servers were targeted. Outbound hits to a `nemesiis_c2` host mean a server is already
+  compromised.
+- **Check one IP:** open the CSV and read the `basis` column for why it's listed.
+
 ## Read before you use them
 
 - **Infrastructure rotates.** The attack sources are cloud VPS and proxy hosts. Block them, but rely on the hunts in this
