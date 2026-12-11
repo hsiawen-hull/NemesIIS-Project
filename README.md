@@ -7,11 +7,11 @@ IIS. Microsoft fixed it in the December 8, 2026 .NET Framework updates.
 |---|---|
 | `kql/nemesiis_hunts_sentinel.kql` | Microsoft Sentinel / Log Analytics |
 | `kql/nemesiis_hunts_defender.kql` | Microsoft Defender XDR Advanced Hunting |
-| `logscale/nemesiis_hunts_falcon.logscale` | CrowdStrike Falcon (LogScale / Next-Gen SIEM event search) |
-| `fortisiem/nemesiis_hunts_fortisiem.txt` | FortiSIEM (Analytics search or rule filter; needs Sysmon or 4688 command lines for host hunts) |
+| `logscale/nemesiis_hunts_falcon.logscale` | CrowdStrike Falcon (LogScale / Next-Gen SIEM event search). How to run, and what a hit means: `logscale/README.md` |
+| `fortisiem/nemesiis_hunts_fortisiem.txt` | FortiSIEM (Analytics search or rule filter; needs Sysmon or 4688 command lines for host hunts). Log sources, syntax notes and what a hit means: `fortisiem/README.md` |
 | `kql/nemesiis_public_hashes_defender.kql` | Defender XDR: publicly reported hashes, file names and hosts, with sources |
 | `host/` | **PowerShell scripts you run on the IIS server itself**, not in a security tool. For servers without EDR, or to double-check it. Read-only. `find_app_web_compiles.ps1`: did the exploit make ASP.NET compile attacker code? `find_followon_pages.ps1`: did the attacker leave a key-dump page or web shell behind? How to run them and what to do with the results: `host/README.md`. **Not yet tested on a live Windows host: try one server first** |
-| `yara/nemesiis_followon_pages.yar` | YARA: the machine-key dump page and Behinder-style web shell found on exploited servers, plus that shell's key. Scan web roots and app folders |
+| `yara/nemesiis_followon_pages.yar` | YARA: the machine-key dump page and Behinder-style web shell found on exploited servers, plus that shell's key. Scan web roots and app folders. How to run YARA on the server: `yara/README.md` |
 | `patch-check/nemesiis_patch_check.py` | Any machine with Python 3: checks from outside whether a server you own is patched (it rejects the NemesIIS request, or its error page shows a fixed build). It can confirm a patch, not prove its absence. See `patch-check/README.md` |
 | `iocs/` | IP indicators with a suggested action (block or monitor). See `iocs/README.md` |
 
