@@ -9,6 +9,10 @@ footer also names the running `System.Web` build, which can be compared with the
 server is unpatched:** a patched server answers ASP.NET's ordinary 404 too when the site doesn't use that path handling.
 For everything else, check on the host. **Only run it against servers you own or are authorized to test.**
 
+**PATCHED means the .NET fix only.** [XBOW's analysis](https://xbow.com/labs/field-notes/nemesiis-the-vengeance-of-unicode) reports that CVE-2026-105519 (Microsoft's December 10, 2026
+out-of-band Windows update) repairs the IIS part of the same chain, and that the two fixes are not interchangeable. This
+check can't see the Windows fix. Confirm the Windows build and restart time on the host as well.
+
 ## What it sends (three GETs per server)
 
 | Request | Path | Purpose |
@@ -46,7 +50,8 @@ Record the time of each check.
 
 We validated the 400 on 2026-12-09 against a server known to be patched (200 / 404 / **400**). A public PoC's lab
 reports the same 11-byte `Bad Request` from build 4.8.4813.0. We have no lab confirmation that unpatched servers always
-answer 404, and one patched server did, so the 404 is reported as INDETERMINATE.
+answer 404, and one patched server did, so the 404 is reported as INDETERMINATE. XBOW reaches the same view: status
+codes and banners alone prove neither execution nor patch state.
 
 ## Before you run it
 
@@ -74,7 +79,8 @@ certificates are not verified, because the check is about the HTTP answer, not t
 ## If a server comes back NOT PATCHED or INDETERMINATE
 
 1. On the host, compare `System.Web.dll` with the fixed build. If it's older, install the December 8, 2026 .NET
-   Framework update for that OS and .NET version, then restart.
+   Framework update for that OS and .NET version. Also install the December 10 Windows update for CVE-2026-105519 (see
+   above). Then restart.
 2. Rerun the check. A server that answered 400 or showed its build should now say PATCHED. One that answers an ordinary
    404 will stay INDETERMINATE: rely on the host check.
 3. Hunt for earlier exploitation, starting 2026-12-08. Run the request→compile and compile-then-shell hunts in `kql/`,

@@ -24,7 +24,7 @@ Every folder has its own README: what's in it, what you need to run it, and what
 
 | Your situation | Start with |
 |---|---|
-| Is my server patched? | Check `System.Web.dll` on the host. From outside: `patch-check/` |
+| Is my server patched? | Check `System.Web.dll` on the host, **and** the Windows build for the related IIS fix (CVE-2026-105519, see "About the vulnerability"). From outside: `patch-check/` (it sees only the .NET fix) |
 | Was my server attacked? | IIS logs in Sentinel: `kql/` Sentinel hunts 1 and 13. Otherwise the request hunts in `fortisiem/` |
 | Did the attack succeed? | The process and compile hunts in `kql/` (Defender), `logscale/` (Falcon) or `fortisiem/` |
 | No EDR or SIEM on the server | `host/` scripts, then `yara/` on the web folders |
@@ -59,6 +59,18 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
 - **Status:** exploited in the wild since December 8–9, 2026, and public proof-of-concept code exists.
 - **Fix:** the December 8, 2026 .NET Framework update, plus a restart. Windows Server 2012, 2012 R2 and 2008 R2 get no fix: take
   them off the internet and migrate them.
+- **When a site is exposed (per XBOW):** the exploit needs ASP.NET's legacy path handling. XBOW reports that this is on when
+  `web.config` has no `<httpRuntime targetFramework=...>` or targets 4.6.1 or lower, even on .NET 4.8. Check that attribute on
+  each site as an exposure indicator; the update is still required either way. XBOW also notes that an existing VB-compilable
+  page under WinSxS supplies the page the exploit compiles, so a site with only static content can still be exposed.
+- **Related: CVE-2026-105519 (per XBOW).** Microsoft released this IIS remote code execution fix out of band on December 10,
+  2026, as a Windows cumulative update that needs a restart. Microsoft reports it exploited. XBOW's analysis says it repairs
+  the native IIS part of the NemesIIS chain (where IIS records the query boundary after a cookieless-session rewrite) and
+  calls it a patch bypass: the .NET and Windows fixes "are not interchangeable". Microsoft's advisory does not link the two
+  CVEs. Install both. Microsoft lists the condition for 105519 as Forms authentication plus configuration-based access
+  rules on a protected endpoint.
+- **Out-of-support versions (per XBOW):** Windows and .NET versions missing from Microsoft's affected list are unconfirmed,
+  not safe.
 
 ## What the queries hunt
 
@@ -115,8 +127,17 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
 - **Time range:** start hunting at 2026-12-08. Exploitation was reported from the evening of December 8 (UTC).
 - **Coverage:** these are hunting queries, not tuned analytics rules. Expect to adjust process and path lists for your estate.
 - **Restart after patching:** a patched server stays exploitable until IIS or the application pool restarts.
-- **Fix:** install the December 2026 .NET Framework update and restart. Windows Server 2012, 2012 R2 and 2008 R2 have no fix:
+- **Fix:** install the December 2026 .NET Framework update **and** the December 10 Windows update for CVE-2026-105519, then
+  restart (XBOW: the two fixes are not interchangeable). Windows Server 2012, 2012 R2 and 2008 R2 have no fix:
   take them off the internet and migrate them.
+- **Also search the HTTP.sys error logs (per XBOW):** requests that HTTP.sys rejects before IIS sees them land in
+  `%SystemRoot%\System32\LogFiles\HTTPERR\httperr*.log`, not in the W3C logs or most SIEM tables. Search them for the same
+  markers the hunts use: a cookieless segment such as `/(X(`, `/.../`, `%E2%80%9C`/`%E2%80%9D` (curly quotes) and
+  `%E2%80%A8` (line separator), for example
+  `Select-String -Path C:\Windows\System32\LogFiles\HTTPERR\httperr*.log -Pattern '\(X\(','/\.\.\./','%E2%80%9[CD]','%E2%80%A8'`.
+  How these characters appear in HTTPERR has not been confirmed on a live host: also try the decoded characters.
+- **Status codes are not proof (per XBOW):** a status code or banner shows neither that the exploit ran nor that the server
+  is patched, and in-process code execution may start no process. Confirm with the compile and follow-on hunts.
 - **What they're built from:** the public advisories, the researchers' write-ups and the public proof-of-concept code, read but
   not run. They contain no exploit code.
 - **IP indicators:** `iocs/` lists IPs seen in NemesIIS attacks and related AI-tooling infrastructure, each with a suggested
@@ -182,6 +203,8 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
 | watchTowr: FAQ | https://watchtowr.com/intelligence/nemesiis-microsoft-iis-cve-2026-142748-faq/ |
 | Searchlight Cyber: original advisory | https://www.slcyber.io/research/nemesiis |
 | Searchlight Cyber: technical write-up | https://www.slcyber.io/research/nemesiis-writeup |
+| XBOW: NemesIIS & the Vengeance of Unicode (chain analysis, CVE-2026-105519 link, `targetFramework` precondition) | https://xbow.com/labs/field-notes/nemesiis-the-vengeance-of-unicode |
+| Microsoft Security Update Guide: CVE-2026-105519 | https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-105519 |
 | Field Effect: mass exploitation | https://fieldeffect.com/blog/mass-exploitation-nemesiis-cve-2026-142748 |
 | VulnCheck: analysis and Snort/Suricata rules | https://www.vulncheck.com/blog/cve-2026-142748-nemesiis |
 | Microsoft: Azure WAF mitigation | https://techcommunity.microsoft.com/blog/azurenetworksecurityblog/addressing-cve-2026-142748-upgrade-guidance-and-azure-waf-mitigations/4580359 |
