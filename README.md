@@ -6,7 +6,7 @@ IIS. Microsoft fixed it in the December 8, 2026 .NET Framework updates.
 
 | File | Where to run it |
 |---|---|
-| `microsoft/sentinel/nemesiis_hunts_sentinel.kql` | Microsoft Sentinel / Log Analytics. Which data each hunt needs, and what a hit means: `microsoft/README.md` |
+| `microsoft/sentinel/nemesiis_hunts_sentinel.kql` | Microsoft Sentinel / Log Analytics. **One-click deploy as Hunting queries:** `microsoft/sentinel/deploy/README.md`. Which data each hunt needs, and what a hit means: `microsoft/README.md` |
 | `microsoft/defender/nemesiis_hunts_defender.kql` | Microsoft Defender XDR Advanced Hunting |
 | `crowdstrike-falcon/nemesiis_hunts_falcon.logscale` | CrowdStrike Falcon (LogScale / Next-Gen SIEM event search). How to run, and what a hit means: `crowdstrike-falcon/README.md` |
 | `sentinelone/nemesiis_hunts_sentinelone.s1ql` | SentinelOne Singularity (Event Search, S1QL 2.0). Ported from the Falcon hunts, same numbering; not yet run in a live console. How to run, and what a hit means: `sentinelone/README.md` |
