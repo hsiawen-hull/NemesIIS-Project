@@ -6,12 +6,12 @@ IIS. Microsoft fixed it in the December 8, 2026 .NET Framework updates.
 
 | File | Where to run it |
 |---|---|
-| `kql/nemesiis_hunts_sentinel.kql` | Microsoft Sentinel / Log Analytics. Which data each hunt needs, and what a hit means: `kql/README.md` |
-| `kql/nemesiis_hunts_defender.kql` | Microsoft Defender XDR Advanced Hunting |
-| `logscale/nemesiis_hunts_falcon.logscale` | CrowdStrike Falcon (LogScale / Next-Gen SIEM event search). How to run, and what a hit means: `logscale/README.md` |
-| `fortisiem/nemesiis_hunts_fortisiem.txt` | FortiSIEM (Analytics search or rule filter; needs Sysmon or 4688 command lines for host hunts). Log sources, syntax notes and what a hit means: `fortisiem/README.md` |
-| `kql/nemesiis_public_hashes_defender.kql` | Defender XDR: publicly reported hashes, file names and hosts, with sources |
-| `host/` | **PowerShell scripts you run on the IIS server itself**, not in a security tool. For servers without EDR, or to double-check it. Read-only. `find_app_web_compiles.ps1`: did the exploit make ASP.NET compile attacker code? `find_followon_pages.ps1`: did the attacker leave a key-dump page or web shell behind? How to run them and what to do with the results: `host/README.md`. **Not yet tested on a live Windows host: try one server first** |
+| `microsoft/sentinel/nemesiis_hunts_sentinel.kql` | Microsoft Sentinel / Log Analytics. Which data each hunt needs, and what a hit means: `microsoft/README.md` |
+| `microsoft/defender/nemesiis_hunts_defender.kql` | Microsoft Defender XDR Advanced Hunting |
+| `crowdstrike-falcon/nemesiis_hunts_falcon.logscale` | CrowdStrike Falcon (LogScale / Next-Gen SIEM event search). How to run, and what a hit means: `crowdstrike-falcon/README.md` |
+| `fortinet-fortisiem/nemesiis_hunts_fortisiem.txt` | FortiSIEM (Analytics search or rule filter; needs Sysmon or 4688 command lines for host hunts). Log sources, syntax notes and what a hit means: `fortinet-fortisiem/README.md` |
+| `microsoft/defender/nemesiis_public_hashes_defender.kql` | Defender XDR: publicly reported hashes, file names and hosts, with sources |
+| `windows-powershell/` | **PowerShell scripts you run on the IIS server itself**, not in a security tool. For servers without EDR, or to double-check it. Read-only. `find_app_web_compiles.ps1`: did the exploit make ASP.NET compile attacker code? `find_followon_pages.ps1`: did the attacker leave a key-dump page or web shell behind? How to run them and what to do with the results: `windows-powershell/README.md`. **Not yet tested on a live Windows host: try one server first** |
 | `yara/nemesiis_followon_pages.yar` | YARA: the machine-key dump page and Behinder-style web shell found on exploited servers, plus that shell's key. Scan web roots and app folders. How to run YARA on the server: `yara/README.md` |
 | `patch-check/nemesiis_patch_check.py` | Any machine with Python 3: checks from outside whether a server you own is patched (it rejects the NemesIIS request, or its error page shows a fixed build). It can confirm a patch, not prove its absence. See `patch-check/README.md` |
 | `iocs/` | IP indicators with a suggested action (block or monitor). See `iocs/README.md` |
@@ -25,10 +25,10 @@ Every folder has its own README: what's in it, what you need to run it, and what
 | Your situation | Start with |
 |---|---|
 | Is my server patched? | Check `System.Web.dll` on the host, **and** the Windows build for the related IIS fix (CVE-2026-105519, see "About the vulnerability"). From outside: `patch-check/` (it sees only the .NET fix) |
-| Was my server attacked? | IIS logs in Sentinel: `kql/` Sentinel hunts 1 and 13. Otherwise the request hunts in `fortisiem/` |
-| Did the attack succeed? | The process and compile hunts in `kql/` (Defender), `logscale/` (Falcon) or `fortisiem/` |
-| No EDR or SIEM on the server | `host/` scripts, then `yara/` on the web folders |
-| Did the attacker leave something behind or steal keys? | `yara/`, `host/find_followon_pages.ps1`, Sentinel hunt 15 |
+| Was my server attacked? | IIS logs in Sentinel: `microsoft/sentinel/` hunts 1 and 13. Otherwise the request hunts in `fortinet-fortisiem/` |
+| Did the attack succeed? | The process and compile hunts in `microsoft/defender/`, `crowdstrike-falcon/` (Falcon) or `fortinet-fortisiem/` |
+| No EDR or SIEM on the server | `windows-powershell/` scripts, then `yara/` on the web folders |
+| Did the attacker leave something behind or steal keys? | `yara/`, `windows-powershell/find_followon_pages.ps1`, Sentinel hunt 15 |
 | Block known attacker infrastructure | `iocs/` |
 
 **Updated 2026-12-10 from two more exploited hosts:** attackers stole the machine key and planted web shells without starting
@@ -94,7 +94,7 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
 - **Defender 13 / Falcon 10 / FortiSIEM 11:** web pages written by `w3wp.exe` in any folder, not just under `inetpub`.
 - **Defender 14:** .NET code loaded into `w3wp.exe` from memory (how the web shell runs commands). Not yet confirmed on a real hit.
 - **Hashes:** the two dropped pages and a download host, in the public hashes file (`[IR]`), FortiSIEM 8 and Falcon 11.
-- **Host and YARA:** `host/find_followon_pages.ps1` and `yara/nemesiis_followon_pages.yar` find the dropped pages on disk.
+- **Host and YARA:** `windows-powershell/find_followon_pages.ps1` and `yara/nemesiis_followon_pages.yar` find the dropped pages on disk.
 - Hunts 11 (Sentinel), 10 (Defender), 8 (Falcon) and 4 (FortiSIEM) find key theft only when the attacker starts a process.
 
 ### Defender XDR and Sentinel (added 2026-12-09)
@@ -166,7 +166,7 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
   there (Sentinel hunt 11, Defender hunt 10, Falcon hunt 8).
 - **Check the time zone of portal exports.** Query results exported from the Defender/Sentinel portal use the portal's display
   time zone, not UTC. Confirm it before lining them up with IIS logs, which are always UTC.
-- **Clean up after patching.** Find the compiled exploit pages first: the compile hunts, or `host/find_app_web_compiles.ps1` on
+- **Clean up after patching.** Find the compiled exploit pages first: the compile hunts, or `windows-powershell/find_app_web_compiles.ps1` on
   servers without EDR. They can have any page name (`App_Web_default.aspx.*`, `App_Web_v.aspx.*` and others), not just
   `default.aspx`. Delete them from `Temporary ASP.NET Files` and recycle the application pool.
   While you're in the web roots, remove stray `.bak` copies of scripts.
@@ -188,7 +188,7 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
   AES-encrypted .NET program POSTed to it, in memory. Delete the page, then **recycle the application pool**: code already
   loaded stays in memory until then. Captured POST bodies can be decrypted with the key in the YARA file.
 - **Dropped pages land in the application's own folder,** wherever that is, not only under `inetpub`. Search every site
-  folder (`host/find_followon_pages.ps1` reads them from IIS's configuration).
+  folder (`windows-powershell/find_followon_pages.ps1` reads them from IIS's configuration).
 - **IIS does not log what was uploaded.** The attacker put the file path and content in request headers, which default IIS
   logging leaves out. The upload showed only as a large request size (`cs-bytes`), and that field is off by default too. Turn
   on `cs-bytes` and `sc-bytes` in IIS logging: they show uploads and how much each request returned.

@@ -30,7 +30,7 @@ on disk, and a stolen machine key keeps working until you rotate it.
    `-r` searches subfolders. `-s` shows which strings matched. Each output line names a rule and a file.
 
 **Where to look:** attackers wrote the pages into the application's own folder, which isn't always under `inetpub`. To
-list every site and application folder IIS serves, run `../host/find_followon_pages.ps1`, which also searches for these
+list every site and application folder IIS serves, run `../windows-powershell/find_followon_pages.ps1`, which also searches for these
 pages. Or run:
 
 ```powershell
@@ -52,7 +52,7 @@ No output means no matches.
 ## Limits
 
 - The rules match these two pages and close relatives. A renamed or rewritten shell may not match, so also review any
-  page created since 2026-12-08 (`../host/find_followon_pages.ps1` lists them).
+  page created since 2026-12-08 (`../windows-powershell/find_followon_pages.ps1` lists them).
 - The Behinder rule matches the general technique (AES plus loading an assembly in memory). A legitimate plugin loader
   could match it: check the file before deleting it.
 

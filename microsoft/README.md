@@ -4,9 +4,9 @@ Three query files for NemesIIS (CVE-2026-142748). Each file holds several querie
 
 | File | Run it in | Use it to |
 |---|---|---|
-| `nemesiis_hunts_sentinel.kql` | Microsoft Sentinel / Log Analytics (**Logs**) | Find exploit **requests** in IIS, firewall and WAF logs, then what happened on the host. The only file that sees requests |
-| `nemesiis_hunts_defender.kql` | Defender XDR **Hunting > Advanced hunting** | Find what happened **on the host** after exploitation: processes, compiles, dropped files, connections, alerts, patch status |
-| `nemesiis_public_hashes_defender.kql` | Defender XDR Advanced hunting (for Sentinel, change `Timestamp` to `TimeGenerated`) | Check for publicly reported attacker files, file names and download hosts, each with its source |
+| [`sentinel/nemesiis_hunts_sentinel.kql`](sentinel/nemesiis_hunts_sentinel.kql) | Microsoft Sentinel / Log Analytics (**Logs**) | Find exploit **requests** in IIS, firewall and WAF logs, then what happened on the host. The only file that sees requests |
+| [`defender/nemesiis_hunts_defender.kql`](defender/nemesiis_hunts_defender.kql) | Defender XDR **Hunting > Advanced hunting** | Find what happened **on the host** after exploitation: processes, compiles, dropped files, connections, alerts, patch status |
+| [`defender/nemesiis_public_hashes_defender.kql`](defender/nemesiis_public_hashes_defender.kql) | Defender XDR Advanced hunting (for Sentinel, change `Timestamp` to `TimeGenerated`) | Check for publicly reported attacker files, file names and download hosts, each with its source |
 
 **Which first?** If you collect IIS logs in Sentinel, start with Sentinel hunts 1 and 13: they tell you whether anyone
 sent the exploit and whether it reached the compiler. With only Defender, start with Defender hunts 8, 11 and 13.
@@ -45,7 +45,7 @@ Sentinel hunt 2 is commented out. Hunt 1's `RanCode` column and hunt 13 cover th
 | 4, 4b, 8, 9 | 1, 2, 8, 9 | `w3wp.exe` starting shells, download cradles, or the scanner's proof command | Commands ran through the website | Treat the server as compromised |
 | 5, 6 | 3 | The compiler building the exploit page; ASP.NET's "leading .." error | Exploit attempts reaching ASP.NET | Match the times against the request hunts |
 | 15 | — | Payloads that read the machine key, connection strings or settings, or write files | What the attacker did inside the web server. No process starts, so EDR hunts miss it | With a 200: rotate the machine key and database passwords |
-| 16 | 13 | A file-writing payload, then requests for a page never served before; pages written by `w3wp.exe` | A dropped key-dump page or web shell | Scan the folder with `../yara/`, or run `../host/find_followon_pages.ps1` |
+| 16 | 13 | A file-writing payload, then requests for a page never served before; pages written by `w3wp.exe` | A dropped key-dump page or web shell | Scan the folder with `../yara/`, or run `../windows-powershell/find_followon_pages.ps1` |
 | 7 | 4 | Files written to web roots or `Temporary ASP.NET Files` | Payloads, web shells, or normal deploys | Check names and times against your change records |
 | 11 | 10 | Command lines that read the machine key | Key theft. A stolen key keeps working after the patch | Rotate the machine key on that server and any server that shares it |
 | — | 14 | .NET code loaded into `w3wp.exe` from memory | Possibly a web shell running commands. Some apps do this normally. **Not yet confirmed on a real hit** | Compare with that server's normal activity |

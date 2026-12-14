@@ -58,7 +58,7 @@ codes and banners alone prove neither execution nor patch state.
 - **Tell your SOC.** The probe matches the NemesIIS WAF/IPS signatures and the compile hunts in this repository. It will alert.
 - **Expect a small change on unpatched servers.** ASP.NET may compile a harmless page from the probe. Delete the `App_Web_*`
   files created at the probe time under `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\Temporary ASP.NET Files\`, then recycle
-  the app pool. `host/find_app_web_compiles.ps1` lists them.
+  the app pool. `windows-powershell/find_app_web_compiles.ps1` lists them.
 - **Test each name that matters.** A verdict covers the one URL (name, port and address) you tested. Behind a load balancer,
   pin each back end with `--ip`.
 - **The owner-side check is the proof.** Confirm every `System.Web.dll` is at or above the fixed build (Framework and
@@ -83,8 +83,8 @@ certificates are not verified, because the check is about the HTTP answer, not t
    above). Then restart.
 2. Rerun the check. A server that answered 400 or showed its build should now say PATCHED. One that answers an ordinary
    404 will stay INDETERMINATE: rely on the host check.
-3. Hunt for earlier exploitation, starting 2026-12-08. Run the request→compile and compile-then-shell hunts in `kql/`,
-   `logscale/` and `fortisiem/`, or `host/find_app_web_compiles.ps1` on the server itself.
+3. Hunt for earlier exploitation, starting 2026-12-08. Run the request→compile and compile-then-shell hunts in `microsoft/`,
+   `crowdstrike-falcon/` and `fortinet-fortisiem/`, or `windows-powershell/find_app_web_compiles.ps1` on the server itself.
 
 ## If the owner says it's patched but the check disagrees
 
@@ -92,7 +92,7 @@ An INDETERMINATE result doesn't disagree: a patched server can give it. For a NO
 error page), these questions settle it:
 
 1. **Did the probe compile a page?** Look for an `App_Web_*` file created at the probe's time (to the second) on that
-   server (`host/find_app_web_compiles.ps1 -Since <probe date>`). A compile at that moment means the request reached
+   server (`windows-powershell/find_app_web_compiles.ps1 -Since <probe date>`). A compile at that moment means the request reached
    ASP.NET's compiler, so the server was still vulnerable then.
 2. **When was the December KB installed, and when did each `w3wp.exe` start?** A worker process older than the
    install is still running the old code. Recycle the app pool or restart, then rerun the check.
