@@ -1,5 +1,7 @@
 # YARA rules: pages attackers left behind
 
+**Runs on:** the IIS server's web folders, or copies of them · **Language:** YARA
+
 `nemesiis_followon_pages.yar` finds files that attackers wrote to IIS servers **after** exploiting NemesIIS
 (CVE-2026-142748). The rules were built from two pages recovered in an incident we worked.
 
