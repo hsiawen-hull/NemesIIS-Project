@@ -1,5 +1,7 @@
 # IP indicators (2026-12-09, updated 2026-12-10)
 
+**Use in:** any firewall, proxy or SIEM · **Format:** plain IP lists and a CSV with sources
+
 These IPs are linked to NemesIIS exploitation and to the AI-driven offensive tooling seen alongside it. They come from
 observed attack traffic plus passive internet-scan data (Censys). Nothing was sent to any of these hosts to build the list.
 
