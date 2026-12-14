@@ -1,5 +1,7 @@
 # CrowdStrike Falcon hunts (LogScale / Next-Gen SIEM)
 
+**Runs in:** CrowdStrike Falcon, Next-Gen SIEM / LogScale event search · **Language:** LogScale (CQL)
+
 `nemesiis_hunts_falcon.logscale` holds 11 separate event-search queries for NemesIIS (CVE-2026-142748) activity in
 Falcon telemetry. They were built from what a real exploited IIS server looked like in Falcon, then widened after two more
 incidents.
