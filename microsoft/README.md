@@ -1,5 +1,7 @@
 # Microsoft Sentinel and Defender XDR hunts (KQL)
 
+**Runs in:** Microsoft Sentinel (`sentinel/`) and Microsoft Defender XDR (`defender/`) · **Language:** KQL
+
 Three query files for NemesIIS (CVE-2026-142748). Each file holds several queries, and each query runs on its own.
 
 | File | Run it in | Use it to |
