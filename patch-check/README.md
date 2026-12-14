@@ -1,5 +1,7 @@
 # Checking a server's NemesIIS patch status from outside
 
+**Runs on:** any machine with Python 3, against servers you own · **Language:** Python
+
 Version banners can't tell you whether the December 2026 .NET Framework fix is active. IIS 10.0 with ASP.NET looks the
 same before and after. On sites that use the legacy path handling the exploit needs, the fix changes one visible thing:
 **the server rejects the NemesIIS request shape with HTTP 400.** Where ASP.NET shows its detailed error page, the page's
