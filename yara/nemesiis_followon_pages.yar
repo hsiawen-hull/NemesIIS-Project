@@ -1,6 +1,6 @@
 /*
   NemesIIS (CVE-2026-142748) follow-on pages: what attackers wrote to IIS servers AFTER exploiting them.
-  Built 2026-12-10 from two pages recovered in an incident we worked (hashes in kql/nemesiis_public_hashes_defender.kql, [IR]).
+  Built 2026-12-10 from two pages recovered in an incident we worked (hashes in microsoft/defender/nemesiis_public_hashes_defender.kql, [IR]).
   Scan web roots and application folders. A hit on a server patched for NemesIIS still matters: these pages keep working
   after the patch, and stolen machine keys keep working until they are rotated.
 

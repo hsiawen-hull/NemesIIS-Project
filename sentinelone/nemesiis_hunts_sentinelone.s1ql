@@ -1,0 +1,125 @@
+// NemesIIS (CVE-2026-142748) hunts for SentinelOne Singularity (Event Search, S1QL 2.0 / PowerQuery).
+// Ported 2026-12-13 from the Falcon hunts (../crowdstrike-falcon/), which were built from a real exploited host. Hunt numbers
+// match the Falcon file. Each query runs on its own: copy one block, set the time range to start at 2026-12-08, and run it.
+//
+// Not yet run in a SentinelOne console. Field names follow SentinelOne's Deep Visibility / S1QL 2.0 model; lines marked
+// [CHECK] use a field or event type to confirm on one event in your console first. A mistyped field in S1 does not error:
+// it silently matches nothing, so an empty result means nothing until you have confirmed the fields on a known event.
+//
+// Syntax notes: `matches` is a case-insensitive Java regex. Inside a query string every backslash is doubled
+// (`\\.` = a literal dot, `\\\\` = one literal backslash in a Windows path). Negations are always written `!(...)`.
+//
+// What exploitation looked like (Falcon telemetry):
+//   1. w3wp.exe compiles the attacker's page: App_Web_*.vb and App_Web_<page>.aspx.<hash>.<rand>.dll appear under
+//      Temporary ASP.NET Files.
+//   2. Within ~2 seconds, w3wp.exe starts cmd.exe.
+//   3. A scanner-style proof command: cmd /c whoami&echo RCE:&set /a <n>-1
+// Header-only payloads compile a DLL but start no process. Hunt 3 catches those.
+// Every hit has a Storyline: pivot on src.process.storyline.id to see everything that process tree did.
+
+// ---- 1. IIS worker starting a shell or a living-off-the-land tool ----
+event.type = 'Process Creation' AND src.process.name in:anycase ('w3wp.exe')
+  AND tgt.process.name in:anycase ('cmd.exe', 'powershell.exe', 'pwsh.exe', 'whoami.exe', 'net.exe', 'net1.exe', 'nltest.exe', 'certutil.exe', 'curl.exe', 'bitsadmin.exe', 'rundll32.exe', 'regsvr32.exe', 'mshta.exe', 'wscript.exe', 'cscript.exe', 'systeminfo.exe', 'tasklist.exe', 'appcmd.exe')
+| columns timestamp, endpoint.name, tgt.process.user, tgt.process.name, tgt.process.cmdline, src.process.name, src.process.storyline.id
+| limit 1000
+
+// ---- 2. Scanner proof-of-execution and post-exploitation command lines ----
+event.type = 'Process Creation'
+  AND tgt.process.cmdline matches 'whoami\\s*&\\s*echo\\s+\\S*:?\\s*&\\s*set\\s+/a|echo\\s+NEMESIIS[0-9a-z]{3,}|__NEMESIIS_DONE__|\\\\temp\\\\nmx_[0-9a-f]{8}\\.txt|Invoke-ConPtyShell|ConPtyShell|tohelp\\.aspx'
+| columns timestamp, endpoint.name, tgt.process.user, tgt.process.name, tgt.process.cmdline, src.process.name, src.process.storyline.id
+| limit 1000
+
+// ---- 3. Bursts of pages compiled under Temporary ASP.NET Files (every exploit request compiles one) ----
+// Normal after a deploy or app-pool start. Look for bursts at odd hours with no deploy, or bursts that match exploit request
+// times in IIS / WAF logs. Counts matching FILE EVENTS (2+ on one server in the same minute, like the Falcon hunt): one
+// compile writes a .vb and a .dll and may log more than one event, so the count is not a count of requests.
+// [CHECK] timebucket(): if your console rejects it, run hunt 3b and read the times directly.
+event.type in ('File Creation', 'File Modification', 'File Rename')
+  AND tgt.file.path matches 'Temporary ASP\\.NET Files\\\\.*\\\\App_Web_'
+  AND tgt.file.path matches '(\\.vb$|App_Web_[^\\\\]+\\.dll$)'
+| group compiles = count() by endpoint.name, minute = timebucket('1m')
+| filter compiles >= 2
+| sort minute
+
+// ---- 3b. Every compile, with path, hash and Storyline (the input for hunt 9) ----
+// The DLL hashes are unique per payload: use them for cleanup (hunt 9), not as cross-host IOCs. tgt.file.sha256 may be empty
+// if SentinelOne did not hash the write; then take the hash from the file on disk. Capped at 1,000 rows: if you hit the cap,
+// narrow the time range or add `AND endpoint.name = '<server>'` until the results fit.
+event.type in ('File Creation', 'File Modification', 'File Rename')
+  AND tgt.file.path matches 'Temporary ASP\\.NET Files\\\\.*\\\\App_Web_'
+  AND tgt.file.path matches '(\\.vb$|App_Web_[^\\\\]+\\.dll$)'
+| columns timestamp, endpoint.name, tgt.file.path, tgt.file.sha256, src.process.name, src.process.storyline.id
+| limit 1000
+
+// ---- 4. SentinelOne behavioural indicators raised in the IIS worker's process tree ----
+// [CHECK] event type 'Behavioral Indicators' and the indicator.* fields. Threats and alerts themselves are on the console's
+// Threats / Alerts pages, not in Event Search: also filter those by your IIS servers from 2026-12-08 (see README, hunt 7).
+// Not the same as the Falcon hunt, which looks for named detections: this lists any indicator raised by w3wp.exe or its direct
+// children. Indicators from deeper descendants are missed here: run hunt 4b on the Storylines you found, and check the
+// console's Threats / Alerts pages (hunt 7), which are the closest match to Falcon's named detections.
+event.type = 'Behavioral Indicators'
+  AND (src.process.name in:anycase ('w3wp.exe') OR src.process.parent.name in:anycase ('w3wp.exe'))
+| columns timestamp, endpoint.name, indicator.name, indicator.category, indicator.description, src.process.name, src.process.cmdline, src.process.storyline.id
+| limit 1000
+
+// ---- 4b. Every behavioural indicator in the whole IIS Storyline (deeper descendants included) ----
+// Paste the Storyline IDs from hunts 1, 2, 4 and 10. Threats and alerts are on the console pages: see hunt 7.
+event.type = 'Behavioral Indicators'
+  AND src.process.storyline.id in ('<storyline-id-1>', '<storyline-id-2>')
+| columns timestamp, endpoint.name, indicator.name, indicator.category, indicator.description, src.process.name, src.process.cmdline, src.process.storyline.id
+| limit 1000
+
+// ---- 5. Web shells and payload staging under the web root, and the exploit's temp files ----
+event.type in ('File Creation', 'File Modification', 'File Rename')
+  AND tgt.file.path matches '\\\\(inetpub|wwwroot)\\\\.*\\.(aspx|ashx|asmx|asp|config|dll)$|\\\\Windows\\\\Temp\\\\(nmx_[0-9a-f]{8}|o_[0-9a-f]{6})\\.txt$'
+| columns timestamp, endpoint.name, tgt.file.path, tgt.file.sha256, src.process.name, src.process.storyline.id
+| limit 1000
+
+// ---- 6. Outbound internet connections from the IIS worker or shells (payload download / reverse shell) ----
+// [CHECK] event type 'IP Connect' and dst.ip.address / dst.port.number. Covers IPv4 and IPv6 (the Falcon hunt is IPv4 only);
+// private, loopback and link-local addresses of both kinds are excluded.
+event.type = 'IP Connect'
+  AND src.process.name in:anycase ('w3wp.exe', 'cmd.exe', 'powershell.exe', 'pwsh.exe', 'curl.exe')
+  AND !(dst.ip.address matches '^(::ffff:)?(10\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.|127\\.|169\\.254\\.)|^(::1$|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)')
+| columns timestamp, endpoint.name, src.process.name, src.process.cmdline, dst.ip.address, dst.port.number, src.process.storyline.id
+| limit 1000
+
+// ---- 7. Was anything blocked? (console check, not a query) ----
+// Event Search has no "was this mitigated" field. In the console: Threats (or Alerts) > filter Endpoint = your IIS servers,
+// time from 2026-12-08 > read Mitigation status. Then check the policy of the IIS servers' group: in Detect mode, threats are
+// reported but never killed or quarantined.
+
+// ---- 8. machineKey theft after exploitation (survives patching) ----
+// Process hunt only: payloads that read the key inside w3wp.exe start no process. Use the IIS-log hunts (Sentinel 15 /
+// FortiSIEM 9) for those. A stolen key allows forged-ViewState code execution after patching: rotate the keys on any hit.
+event.type = 'Process Creation'
+  AND tgt.process.cmdline matches 'machineKey|AutoGenKeys|validationKey|decryptionKey'
+| columns timestamp, endpoint.name, tgt.process.user, tgt.process.name, tgt.process.cmdline, src.process.name, src.process.storyline.id
+| limit 1000
+
+// ---- 9. Your own payload DLL hashes: where else, and were they cleaned up? ----
+// Fill in the SHA-256s (lower case) of the App_Web_*.dll files hunt 3b found. This shows where a hash was SEEN, not whether the
+// file is still on disk: check the disk for that (../windows-powershell/find_app_web_compiles.ps1). Per-request builds: expect only the source host.
+// [CHECK] tgt.file.sha256 on file events (S1 may hash only some file writes; also search the hash in the console's search bar).
+// Also matches DLL loads (module.sha256) [CHECK], like the Falcon hunt's module events.
+tgt.file.sha256 in:anycase ('<sha256-1>', '<sha256-2>') OR module.sha256 in:anycase ('<sha256-1>', '<sha256-2>')
+| columns timestamp, endpoint.name, event.type, tgt.file.path, tgt.file.sha256, module.path, module.sha256, src.process.name, src.process.storyline.id
+| limit 1000
+
+// ---- 10. Web pages written by the IIS worker anywhere on disk (dropped key-dump pages and web shells) ----
+// Seen on a real host: w3wp.exe wrote two C# .aspx pages into the application's own folder (not under inetpub) with no
+// process started. Content-management apps that save pages through the web server show here too: check the names.
+event.type in ('File Creation', 'File Modification', 'File Rename')
+  AND src.process.name in:anycase ('w3wp.exe')
+  AND tgt.file.path matches '\\.(aspx|ashx|asmx|asp|cshtml|svc)$'
+  AND !(tgt.file.path matches 'Temporary ASP\\.NET Files')
+| columns timestamp, endpoint.name, tgt.file.path, tgt.file.sha256, src.process.name, src.process.storyline.id
+| limit 1000
+
+// ---- 11. Hashes and download host from an incident we worked (see ../microsoft/defender/nemesiis_public_hashes_defender.kql, [IR]) ----
+// d882b1e4...: k_506c.aspx machine-key dump page. dba6791f...: Behinder-style web shell page. 45.61.129.114: download host.
+(event.type in ('File Creation', 'File Modification', 'File Rename')
+  AND tgt.file.sha256 in:anycase ('d882b1e40fee6f3bf860a55c2664c23279f6460c6539031fab66c17d2f9165c1', 'dba6791f415dade18738c9f5211ee8e3397ed601ddff13b65cd9270fe61200ec'))
+  OR (event.type = 'IP Connect' AND dst.ip.address = '45.61.129.114')
+| columns timestamp, endpoint.name, event.type, tgt.file.path, tgt.file.sha256, dst.ip.address, src.process.name, src.process.storyline.id
+| limit 1000

@@ -84,7 +84,7 @@ certificates are not verified, because the check is about the HTTP answer, not t
 2. Rerun the check. A server that answered 400 or showed its build should now say PATCHED. One that answers an ordinary
    404 will stay INDETERMINATE: rely on the host check.
 3. Hunt for earlier exploitation, starting 2026-12-08. Run the request→compile and compile-then-shell hunts in `microsoft/`,
-   `crowdstrike-falcon/` and `fortinet-fortisiem/`, or `windows-powershell/find_app_web_compiles.ps1` on the server itself.
+   `crowdstrike-falcon/`, `sentinelone/` and `fortinet-fortisiem/`, or `windows-powershell/find_app_web_compiles.ps1` on the server itself.
 
 ## If the owner says it's patched but the check disagrees
 

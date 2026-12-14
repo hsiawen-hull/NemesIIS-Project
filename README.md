@@ -1,6 +1,6 @@
 # NemesIIS (CVE-2026-142748) hunting queries and checks
 
-Hunting queries (Sentinel, Defender XDR, CrowdStrike Falcon, FortiSIEM), on-server scripts, YARA rules, IP indicators
+Hunting queries (Sentinel, Defender XDR, CrowdStrike Falcon, SentinelOne, FortiSIEM), on-server scripts, YARA rules, IP indicators
 and an external patch check for CVE-2026-142748 ("NemesIIS"), the unauthenticated remote code execution flaw in ASP.NET on .NET Framework under
 IIS. Microsoft fixed it in the December 8, 2026 .NET Framework updates.
 
@@ -9,6 +9,7 @@ IIS. Microsoft fixed it in the December 8, 2026 .NET Framework updates.
 | `microsoft/sentinel/nemesiis_hunts_sentinel.kql` | Microsoft Sentinel / Log Analytics. Which data each hunt needs, and what a hit means: `microsoft/README.md` |
 | `microsoft/defender/nemesiis_hunts_defender.kql` | Microsoft Defender XDR Advanced Hunting |
 | `crowdstrike-falcon/nemesiis_hunts_falcon.logscale` | CrowdStrike Falcon (LogScale / Next-Gen SIEM event search). How to run, and what a hit means: `crowdstrike-falcon/README.md` |
+| `sentinelone/nemesiis_hunts_sentinelone.s1ql` | SentinelOne Singularity (Event Search, S1QL 2.0). Ported from the Falcon hunts, same numbering; not yet run in a live console. How to run, and what a hit means: `sentinelone/README.md` |
 | `fortinet-fortisiem/nemesiis_hunts_fortisiem.txt` | FortiSIEM (Analytics search or rule filter; needs Sysmon or 4688 command lines for host hunts). Log sources, syntax notes and what a hit means: `fortinet-fortisiem/README.md` |
 | `microsoft/defender/nemesiis_public_hashes_defender.kql` | Defender XDR: publicly reported hashes, file names and hosts, with sources |
 | `windows-powershell/` | **PowerShell scripts you run on the IIS server itself**, not in a security tool. For servers without EDR, or to double-check it. Read-only. `find_app_web_compiles.ps1`: did the exploit make ASP.NET compile attacker code? `find_followon_pages.ps1`: did the attacker leave a key-dump page or web shell behind? How to run them and what to do with the results: `windows-powershell/README.md`. **Not yet tested on a live Windows host: try one server first** |
@@ -26,7 +27,7 @@ Every folder has its own README: what's in it, what you need to run it, and what
 |---|---|
 | Is my server patched? | Check `System.Web.dll` on the host, **and** the Windows build for the related IIS fix (CVE-2026-105519, see "About the vulnerability"). From outside: `patch-check/` (it sees only the .NET fix) |
 | Was my server attacked? | IIS logs in Sentinel: `microsoft/sentinel/` hunts 1 and 13. Otherwise the request hunts in `fortinet-fortisiem/` |
-| Did the attack succeed? | The process and compile hunts in `microsoft/defender/`, `crowdstrike-falcon/` (Falcon) or `fortinet-fortisiem/` |
+| Did the attack succeed? | The process and compile hunts in `microsoft/defender/`, `crowdstrike-falcon/` (Falcon), `sentinelone/` or `fortinet-fortisiem/` |
 | No EDR or SIEM on the server | `windows-powershell/` scripts, then `yara/` on the web folders |
 | Did the attacker leave something behind or steal keys? | `yara/`, `windows-powershell/find_followon_pages.ps1`, Sentinel hunt 15 |
 | Block known attacker infrastructure | `iocs/` |
@@ -91,11 +92,11 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
 - **Sentinel 16 (IIS logs):** a file-writing payload followed by requests for a page the site never served before (a dropped
   key-dump page or web shell).
 - **Sentinel 17 / FortiSIEM 10:** the exploit tools' user agents.
-- **Defender 13 / Falcon 10 / FortiSIEM 11:** web pages written by `w3wp.exe` in any folder, not just under `inetpub`.
+- **Defender 13 / Falcon 10 / SentinelOne 10 / FortiSIEM 11:** web pages written by `w3wp.exe` in any folder, not just under `inetpub`.
 - **Defender 14:** .NET code loaded into `w3wp.exe` from memory (how the web shell runs commands). Not yet confirmed on a real hit.
-- **Hashes:** the two dropped pages and a download host, in the public hashes file (`[IR]`), FortiSIEM 8 and Falcon 11.
+- **Hashes:** the two dropped pages and a download host, in the public hashes file (`[IR]`), FortiSIEM 8, Falcon 11 and SentinelOne 11.
 - **Host and YARA:** `windows-powershell/find_followon_pages.ps1` and `yara/nemesiis_followon_pages.yar` find the dropped pages on disk.
-- Hunts 11 (Sentinel), 10 (Defender), 8 (Falcon) and 4 (FortiSIEM) find key theft only when the attacker starts a process.
+- Hunts 11 (Sentinel), 10 (Defender), 8 (Falcon and SentinelOne) and 4 (FortiSIEM) find key theft only when the attacker starts a process.
 
 ### Defender XDR and Sentinel (added 2026-12-09)
 - **Compile-then-shell:** a page compiled in `Temporary ASP.NET Files`, then `w3wp.exe` starting a process within 30 seconds.
@@ -107,6 +108,13 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
 - **Compiles:** bursts of page compiles under `Temporary ASP.NET Files`.
 - **Detections:** the Falcon detections that fired (IISLaunchCmd, Webshell, Script Written Under IIS Tree).
 - **Files and network:** web shell or staging file writes, and outbound internet connections from the IIS worker.
+
+### SentinelOne
+- **Processes, compiles, files and network:** the same hunts as Falcon, in S1QL 2.0, with a Storyline ID on every row
+  to pivot on.
+- **Indicators:** SentinelOne behavioural indicators in the `w3wp.exe` process tree; threats and their mitigation status
+  are checked on the console's Threats / Alerts pages (hunt 7).
+- Not yet run in a live console: confirm the fields marked `[CHECK]` on one event first.
 
 ### FortiSIEM
 - **IIS requests:** exploit request shapes in `IIS-Web-*` events (a 404 is not proof of safety; 400 = rejected by the fix).
@@ -163,7 +171,7 @@ CVE-2026-142748 ("NemesIIS") is a critical (CVSS 9.8) remote code execution flaw
   empty. Compiler processes (vbc/csc) are excluded from hunt 8 now; a real run returned nothing but compiler rows before that.
 - **Rotate machine keys if the attacker went looking.** One follow-up stage searched config files for `machineKey` and read the
   ASP.NET `AutoGenKeys` registry key. A stolen key keeps working after the patch (forged ViewState), so patching is not enough
-  there (Sentinel hunt 11, Defender hunt 10, Falcon hunt 8).
+  there (Sentinel hunt 11, Defender hunt 10, Falcon and SentinelOne hunt 8).
 - **Check the time zone of portal exports.** Query results exported from the Defender/Sentinel portal use the portal's display
   time zone, not UTC. Confirm it before lining them up with IIS logs, which are always UTC.
 - **Clean up after patching.** Find the compiled exploit pages first: the compile hunts, or `windows-powershell/find_app_web_compiles.ps1` on

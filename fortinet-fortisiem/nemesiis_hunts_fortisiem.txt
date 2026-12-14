@@ -68,7 +68,7 @@ eventType REGEXP "^FortiGate-ips-signature-"
 AND ( vulnCVEId = "CVE-2026-142748" OR attackName REGEXP "(?i)NemesIIS|ASP\.NET.*(Path|Code).*(Injection|Execution)|IIS.*Remote.Code" )
 
 
-// ---- 8. Publicly reported hashes and hosts (TLP:CLEAR, see kql/nemesiis_public_hashes_defender.kql for sources) ----
+// ---- 8. Publicly reported hashes and hosts (TLP:CLEAR, see microsoft/defender/nemesiis_public_hashes_defender.kql for sources) ----
 // Rapid7 "Wmdrb" (Cobalt Strike stager script); Rapid7/Field Effect payload hosts.
 // Plus [IR]: the two .aspx pages and the download host from an incident we worked (see the public hashes file).
 hashSHA256 IN ("49802358d111c1e28a9919f50cc3e42f146381ec27bf3135c32035866ff3f377",
