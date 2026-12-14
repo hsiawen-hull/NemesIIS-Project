@@ -1,6 +1,8 @@
 # SentinelOne hunts (Event Search, S1QL 2.0)
 
-`nemesiis_hunts_sentinelone.s1ql` holds 11 separate Event Search queries for NemesIIS (CVE-2026-142748) activity in
+**Runs in:** SentinelOne Singularity, Event Search · **Language:** S1QL 2.0 / PowerQuery
+
+`nemesiis_hunts_sentinelone.s1ql` holds 12 separate Event Search queries for NemesIIS (CVE-2026-142748) activity in
 SentinelOne Singularity telemetry, plus one console check (hunt 7). They are ported from the Falcon hunts in
 `../crowdstrike-falcon/`, which were built from a real exploited IIS server. Hunt numbers match the Falcon file.
 
