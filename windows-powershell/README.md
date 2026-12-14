@@ -1,5 +1,7 @@
 # Scripts to run on the IIS server itself
 
+**Runs on:** the Windows IIS server itself · **Language:** PowerShell
+
 The queries elsewhere in this repository run in a security tool (Sentinel, Defender, Falcon, SentinelOne, FortiSIEM). The scripts in
 this folder are different: you copy them to an IIS web server and run them **on that server**, in PowerShell. Use them
 when the server has no EDR, or to double-check what the EDR shows.
