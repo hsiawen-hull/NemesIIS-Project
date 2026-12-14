@@ -1,5 +1,7 @@
 # FortiSIEM hunts
 
+**Runs in:** Fortinet FortiSIEM, Analytics search or rule filter · **Language:** FortiSIEM filter syntax
+
 `nemesiis_hunts_fortisiem.txt` holds 11 search filters for NemesIIS (CVE-2026-142748) activity in FortiSIEM. Event types
 and attribute names come from the FortiSIEM 7.5.1 Event Data Model. Every pattern was tested against real exploitation data
 before publishing.
